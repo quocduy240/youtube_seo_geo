@@ -1,0 +1,45 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ytseogep",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS"
+  },
+  "vars": {
+    "ALLOWED_ADMIN_EMAIL": "quocduy240@gmail.com",
+    "ENVIRONMENT": "production",
+    "PUBLIC_SITE_URL": "https://ytseogep.workers.dev",
+    "GEMINI_MODEL": "gemini-helium",
+    "AI_DAILY_LIMIT": "200",
+    "AI_HOURLY_LIMIT": "30"
+  },
+  "triggers": {
+    "crons": ["0 2 * * *"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ytseogep-db",
+      "database_id": "950d3dab-6480-4bd6-872d-691fb071619b",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "KV",
+      "id": "f710677bd02b4264a60328e713cd0f8c"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "R2",
+      "bucket_name": "ytseogep-r2"
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}

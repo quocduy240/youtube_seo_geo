@@ -47,10 +47,10 @@ test('isAuthorizedAdminEmail locks access strictly to whitelisted admin email', 
   assert.equal(isAuthorizedAdminEmail(undefined), false);
 });
 
-test('assertCloudflareBindings reports missing D1, KV, R2, and Queue bindings', () => {
+test('assertCloudflareBindings reports missing D1, KV, and R2 bindings', () => {
   assert.throws(
     () => assertCloudflareBindings({}),
-    /Missing required Cloudflare bindings: DB \(D1Database\), CACHE_KV \(KVNamespace\), STORAGE_R2 \(R2Bucket\), INGEST_QUEUE \(Queue\)/,
+    /Missing required Cloudflare bindings: DB \(D1Database\), KV \(KVNamespace\), R2 \(R2Bucket\)/,
   );
 });
 

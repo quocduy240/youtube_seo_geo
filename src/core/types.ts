@@ -1,6 +1,7 @@
 import type {
   D1Database,
   ExecutionContext,
+  Fetcher,
   KVNamespace,
   MessageBatch,
   Queue,
@@ -50,16 +51,20 @@ export interface IngestQueueMessage {
 }
 
 /**
- * Cloudflare Worker environment bindings and secrets.
- * Secrets (GEMINI_API_KEY, YOUTUBE_API_KEY, CF_ACCESS_AUD) must be provisioned
- * via `wrangler secret put` and never exposed to client bundles.
+ * Cloudflare Worker environment bindings and secrets matching `wrangler.jsonc`.
+ * Secrets (ADMIN_TOKEN, GEMINI_API_KEY, YOUTUBE_API_KEY, CF_ACCESS_AUD) must be
+ * provisioned via `wrangler secret put` and never exposed to client bundles.
  */
 export interface Env {
+  ASSETS?: Fetcher;
   DB: D1Database;
-  CACHE_KV: KVNamespace;
-  STORAGE_R2: R2Bucket;
-  INGEST_QUEUE: Queue<IngestQueueMessage>;
-  GEMINI_API_KEY: string;
+  KV: KVNamespace;
+  R2: R2Bucket;
+  CACHE_KV?: KVNamespace;
+  STORAGE_R2?: R2Bucket;
+  INGEST_QUEUE?: Queue<IngestQueueMessage>;
+  ADMIN_TOKEN?: string;
+  GEMINI_API_KEY?: string;
   YOUTUBE_API_KEY?: string;
   ALLOWED_ADMIN_EMAIL: string;
   ENVIRONMENT?: EnvironmentName;
@@ -76,7 +81,7 @@ export interface Env {
  */
 export interface AuthenticatedAdmin {
   email: string;
-  source: 'cf-access-jwt' | 'cf-access-header' | 'dev-header';
+  source: 'admin-token' | 'cf-access-jwt' | 'cf-access-header' | 'dev-header';
   verifiedAt: string;
 }
 

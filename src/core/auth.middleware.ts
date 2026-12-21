@@ -202,9 +202,40 @@ export async function verifyCloudflareAccessJwt(
 }
 
 /**
+ * Constant-time verification for `Authorization: Bearer <ADMIN_TOKEN>`.
+ */
+export function verifyAdminBearerToken(
+  request: Request,
+  expectedToken: string | undefined,
+): boolean {
+  const secret = expectedToken?.trim();
+  if (!secret) {
+    return false;
+  }
+
+  const authHeader = request.headers.get('authorization');
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return false;
+  }
+
+  const candidate = authHeader.slice(7).trim();
+  if (candidate.length !== secret.length || candidate.length === 0) {
+    return false;
+  }
+
+  let mismatch = 0;
+  for (let i = 0; i < candidate.length; i += 1) {
+    mismatch |= candidate.charCodeAt(i) ^ secret.charCodeAt(i);
+  }
+  return mismatch === 0;
+}
+
+/**
  * Resolves and verifies the administrator identity from an incoming HTTP Request.
- * Production fails closed unless a cryptographically verified Cloudflare Access JWT
- * matches `ALLOWED_ADMIN_EMAIL`. Development mode permits `X-Dev-Admin-Email`.
+ * Supports:
+ * 1) Constant-time `Authorization: Bearer <ADMIN_TOKEN>` matching `env.ADMIN_TOKEN`
+ * 2) Cryptographically verified Cloudflare Access RS256 JWT matching `ALLOWED_ADMIN_EMAIL`
+ * 3) `X-Dev-Admin-Email` in `development` mode only.
  */
 export async function resolveAuthenticatedAdmin(
   request: Request,
@@ -212,12 +243,33 @@ export async function resolveAuthenticatedAdmin(
   options?: {
     jwksOverride?: Array<JsonWebKey & { kid?: string; alg?: string }>;
     fetchImpl?: typeof fetch;
+    customTokenVerifier?: (token: string) => Promise<boolean>;
   },
 ): Promise<AuthenticatedAdmin> {
   const allowedEmail = (env.ALLOWED_ADMIN_EMAIL ?? DEFAULT_ADMIN_EMAIL)
     .trim()
     .toLowerCase();
   const environment = env.ENVIRONMENT ?? 'production';
+
+  const authHeader = request.headers.get('authorization');
+  if (authHeader?.startsWith('Bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    const matchedEnvToken = verifyAdminBearerToken(request, env.ADMIN_TOKEN);
+    const matchedCustom =
+      !matchedEnvToken && options?.customTokenVerifier
+        ? await options.customTokenVerifier(bearer)
+        : false;
+
+    if (matchedEnvToken || matchedCustom) {
+      return {
+        email: allowedEmail,
+        source: 'admin-token',
+        verifiedAt: new Date().toISOString(),
+      };
+    }
+
+    throw new UnauthorizedError('Invalid Admin Bearer Token');
+  }
 
   const jwtToken =
     request.headers.get('cf-access-jwt-assertion')?.trim() ||
@@ -259,7 +311,7 @@ export async function resolveAuthenticatedAdmin(
 
     if (!devEmail) {
       throw new UnauthorizedError(
-        'Missing authentication header. Provide Cf-Access-Jwt-Assertion or X-Dev-Admin-Email in development.',
+        'Missing authentication credentials. Provide Authorization: Bearer <ADMIN_TOKEN> or Cf-Access-Jwt-Assertion.',
       );
     }
 
@@ -277,16 +329,20 @@ export async function resolveAuthenticatedAdmin(
   }
 
   throw new UnauthorizedError(
-    'Missing verified Cloudflare Access JWT assertion',
+    'Missing Authorization Bearer token or verified Cloudflare Access JWT',
   );
 }
 
 /**
- * Hono middleware locking protected admin APIs exclusively to `quocduy240@gmail.com`.
+ * Hono middleware locking protected admin APIs exclusively to the authorized admin.
  */
-export function requireAdminAuth(): MiddlewareHandler<WorkerBindings> {
+export function requireAdminAuth(options?: {
+  customTokenVerifier?: (token: string) => Promise<boolean>;
+}): MiddlewareHandler<WorkerBindings> {
   return async (c, next) => {
-    const admin = await resolveAuthenticatedAdmin(c.req.raw, c.env);
+    const admin = await resolveAuthenticatedAdmin(c.req.raw, c.env, {
+      customTokenVerifier: options?.customTokenVerifier,
+    });
     c.set('admin', admin);
     await next();
   };

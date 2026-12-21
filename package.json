@@ -1,20 +1,21 @@
 {
-  "name": "yt-seo-geo-engine",
+  "name": "ytseogep",
   "private": true,
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --port=3000 --host=0.0.0.0",
+    "dev": "tsx server.ts",
+    "start": "node server.ts",
     "build": "vite build",
-    "preview": "vite preview",
+    "preview": "wrangler dev",
+    "deploy": "wrangler deploy",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
-    "cf:dev": "wrangler dev",
-    "cf:deploy": "wrangler deploy",
-    "db:migrate:local": "wrangler d1 migrations apply yt_seo_db --local",
-    "db:migrate:remote": "wrangler d1 migrations apply yt_seo_db --remote"
+    "db:init": "wrangler d1 execute ytseogep-db --remote --file=./schema.sql",
+    "db:migrate:local": "wrangler d1 migrations apply ytseogep-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply ytseogep-db --remote"
   },
   "dependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",

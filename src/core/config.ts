@@ -84,7 +84,7 @@ export const runtimeEnvSchema = z.object({
     .string()
     .trim()
     .url()
-    .default('https://yt-seo-geo-engine.workers.dev'),
+    .default('https://ytseogep.workers.dev'),
   GEMINI_API_KEY: z.string().trim().min(1, 'GEMINI_API_KEY is required'),
   YOUTUBE_API_KEY: z.string().trim().optional().default(''),
   GEMINI_MODEL: z.string().trim().min(1).default(DEFAULT_GEMINI_MODEL),
@@ -122,7 +122,7 @@ export function parseRuntimeConfig(env: Partial<Env>): RuntimeConfig {
   const parsed = runtimeEnvSchema.parse({
     ALLOWED_ADMIN_EMAIL: env.ALLOWED_ADMIN_EMAIL ?? DEFAULT_ADMIN_EMAIL,
     ENVIRONMENT: env.ENVIRONMENT ?? 'production',
-    PUBLIC_SITE_URL: env.PUBLIC_SITE_URL ?? 'https://yt-seo-geo-engine.workers.dev',
+    PUBLIC_SITE_URL: env.PUBLIC_SITE_URL ?? 'https://ytseogep.workers.dev',
     GEMINI_API_KEY: env.GEMINI_API_KEY,
     YOUTUBE_API_KEY: env.YOUTUBE_API_KEY,
     GEMINI_MODEL: env.GEMINI_MODEL ?? DEFAULT_GEMINI_MODEL,
@@ -150,6 +150,20 @@ export function parseRuntimeConfig(env: Partial<Env>): RuntimeConfig {
 }
 
 /**
+ * Resolves the active Cloudflare KV namespace binding (`KV` or legacy `CACHE_KV`).
+ */
+export function resolveKvBinding(env: Partial<Env>) {
+  return env.KV ?? env.CACHE_KV;
+}
+
+/**
+ * Resolves the active Cloudflare R2 bucket binding (`R2` or legacy `STORAGE_R2`).
+ */
+export function resolveR2Binding(env: Partial<Env>) {
+  return env.R2 ?? env.STORAGE_R2;
+}
+
+/**
  * Ensures mandatory Cloudflare infrastructure bindings exist at runtime.
  *
  * @param env - Worker environment bindings object.
@@ -158,9 +172,8 @@ export function parseRuntimeConfig(env: Partial<Env>): RuntimeConfig {
 export function assertCloudflareBindings(env: Partial<Env>): void {
   const missing: string[] = [];
   if (!env.DB) missing.push('DB (D1Database)');
-  if (!env.CACHE_KV) missing.push('CACHE_KV (KVNamespace)');
-  if (!env.STORAGE_R2) missing.push('STORAGE_R2 (R2Bucket)');
-  if (!env.INGEST_QUEUE) missing.push('INGEST_QUEUE (Queue)');
+  if (!resolveKvBinding(env)) missing.push('KV (KVNamespace)');
+  if (!resolveR2Binding(env)) missing.push('R2 (R2Bucket)');
 
   if (missing.length > 0) {
     throw new Error(`Missing required Cloudflare bindings: ${missing.join(', ')}`);
