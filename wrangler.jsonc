@@ -21,6 +21,7 @@
     ]
   },
   "vars": {
+    "ADMIN_EMAIL": "quocduy240@gmail.com",
     "ALLOWED_ADMIN_EMAIL": "quocduy240@gmail.com",
     "ENVIRONMENT": "production",
     "PUBLIC_SITE_URL": "https://ytgeo.duyvo.win",

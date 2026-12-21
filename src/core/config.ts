@@ -7,6 +7,12 @@ import type { Env, EnvironmentName, ExportFormat } from './types';
 export const DEFAULT_ADMIN_EMAIL = 'quocduy240@gmail.com' as const;
 
 /**
+ * Mandatory YMYL & E-E-A-T health education disclaimer attached to health knowledge exports.
+ */
+export const STANDARD_HEALTH_DISCLAIMER =
+  'Nội dung mang tính giáo dục về lối sống thuận tự nhiên và thực dưỡng hiện đại, không thay thế chẩn đoán hay chỉ định điều trị từ bác sĩ chuyên khoa.' as const;
+
+/**
  * Official canonical public domain for the ytseogep webapp and GEO endpoints.
  */
 export const DEFAULT_PUBLIC_SITE_URL = 'https://ytgeo.duyvo.win' as const;

@@ -48,6 +48,11 @@ export interface IngestQueueMessage {
   requestedBy: string;
   enqueuedAt: string;
   attempt?: number;
+  title?: string;
+  description?: string;
+  speakerHint?: string;
+  transcriptText?: string;
+  extractAtoms?: boolean;
 }
 
 /**
@@ -64,6 +69,7 @@ export interface Env {
   STORAGE_R2?: R2Bucket;
   INGEST_QUEUE?: Queue<IngestQueueMessage>;
   ADMIN_TOKEN?: string;
+  ADMIN_EMAIL?: string;
   GEMINI_API_KEY?: string;
   YOUTUBE_API_KEY?: string;
   ALLOWED_ADMIN_EMAIL: string;

@@ -1,4 +1,10 @@
 import type {
+  EntityRecord,
+  KnowledgeAtom,
+  SatelliteBriefRecord,
+  SvgTemplateId,
+} from '../core/geoTypes';
+import type {
   ChannelRecord,
   ExportArtifact,
   ExportFormat,
@@ -269,12 +275,73 @@ export const apiClient = {
   },
 
   async fetchTextEndpoint(
-    path: '/llms.txt' | '/llms-full.txt' | '/sitemap.xml' | '/robots.txt',
+    path: '/llms.txt' | '/llms-full.txt' | '/sitemap.xml' | '/robots.txt' | '/api/v1/knowledge/llms',
   ): Promise<string> {
     const response = await fetch(path);
     if (!response.ok) {
       throw new Error(`Không thể tải ${path} (HTTP ${response.status})`);
     }
     return response.text();
+  },
+
+  async listEntities(): Promise<EntityRecord[]> {
+    const { data } = await requestJson<EntityRecord[]>('/api/v1/entities');
+    return data;
+  },
+
+  async listAtoms(): Promise<KnowledgeAtom[]> {
+    const { data } = await requestJson<KnowledgeAtom[]>('/api/v1/atoms');
+    return data;
+  },
+
+  async listBriefs(): Promise<SatelliteBriefRecord[]> {
+    const { data } = await requestJson<SatelliteBriefRecord[]>('/api/v1/briefs');
+    return data;
+  },
+
+  async listSvgTemplates(): Promise<
+    Array<{
+      id: SvgTemplateId;
+      name: string;
+      description: string;
+      defaultTitle: string;
+      defaultSubtitle: string;
+      defaultItems: string[];
+    }>
+  > {
+    const { data } = await requestJson<
+      Array<{
+        id: SvgTemplateId;
+        name: string;
+        description: string;
+        defaultTitle: string;
+        defaultSubtitle: string;
+        defaultItems: string[];
+      }>
+    >('/api/v1/svg/templates');
+    return data;
+  },
+
+  async runSatelliteExport(format: 'sql_d1' | 'kv_bulk' | 'satellite_md'): Promise<{
+    format: string;
+    filename: string;
+    contentType: string;
+    content: string;
+    recordCount: number;
+    generatedAt: string;
+  }> {
+    const { data } = await requestJson<{
+      format: string;
+      filename: string;
+      contentType: string;
+      content: string;
+      recordCount: number;
+      generatedAt: string;
+    }>('/api/v1/export/satellite', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ format }),
+    });
+    return data;
   },
 };

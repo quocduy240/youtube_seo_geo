@@ -4,6 +4,7 @@ import type {
   R2Bucket,
 } from '@cloudflare/workers-types';
 import { buildVideoJsonLd } from '../modules/seo-geo/domain/seo-geo.schema';
+import { createKnowledgePreviewStore } from './preview-knowledge-store';
 
 interface StoredVideoRow {
   id: string;
@@ -277,7 +278,16 @@ export function createLocalCloudflareBindings(options?: {
   const existingTables = new Set<string>(
     options?.startEmptySchema
       ? []
-      : ['channels', 'ingest_jobs', 'videos', 'videos_fts'],
+      : [
+          'channels',
+          'ingest_jobs',
+          'videos',
+          'videos_fts',
+          'entities',
+          'knowledge_atoms',
+          'content_entity_links',
+          'satellite_briefs',
+        ],
   );
 
   const assertTableExists = (tableName: string) => {
@@ -285,6 +295,12 @@ export function createLocalCloudflareBindings(options?: {
       throw new Error(`D1_ERROR: no such table: ${tableName}: SQLITE_ERROR`);
     }
   };
+
+  const knowledgeStore = createKnowledgePreviewStore({
+    siteUrl,
+    seed: options?.seed !== false && !options?.startEmptySchema,
+    assertTableExists,
+  });
 
   if (options?.seed !== false && !options?.startEmptySchema) {
     const now = '2026-12-18T02:00:00Z';
@@ -417,6 +433,10 @@ export function createLocalCloudflareBindings(options?: {
             assertTableExists('channels');
             return (channels.get(String(params[0])) ?? null) as unknown as T | null;
           }
+          const kgFirst = knowledgeStore.first(sql, params);
+          if (kgFirst !== undefined) {
+            return kgFirst as unknown as T | null;
+          }
           return null;
         },
 
@@ -461,6 +481,10 @@ export function createLocalCloudflareBindings(options?: {
               .sort((a, b) => b.created_at.localeCompare(a.created_at))
               .slice(0, limit);
             return { results: list as unknown as T[] };
+          }
+          const kgAll = knowledgeStore.all(sql, params);
+          if (kgAll !== undefined) {
+            return { results: kgAll as unknown as T[] };
           }
           return { results: [] };
         },
@@ -587,6 +611,11 @@ export function createLocalCloudflareBindings(options?: {
               job.updated_at = String(params[2]);
             }
             return { success: true, meta: { changes: job ? 1 : 0 } };
+          }
+
+          const kgRun = knowledgeStore.run(sql, params);
+          if (kgRun !== undefined) {
+            return kgRun;
           }
 
           return { success: true, meta: { changes: 0 } };

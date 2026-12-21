@@ -6,6 +6,7 @@ import {
   Lock,
   LogOut,
   Menu,
+  Network,
   Radio,
   ShieldCheck,
   X,
@@ -39,13 +40,18 @@ const IngestStudioView = lazy(() =>
     default: m.IngestStudioView,
   })),
 );
+const KnowledgeGraphView = lazy(() =>
+  import('./frontend/components/KnowledgeGraphView').then((m) => ({
+    default: m.KnowledgeGraphView,
+  })),
+);
 const VideoDetailDrawer = lazy(() =>
   import('./frontend/components/VideoDetailDrawer').then((m) => ({
     default: m.VideoDetailDrawer,
   })),
 );
 
-type WorkspaceTab = 'library' | 'ingest' | 'export' | 'geo';
+type WorkspaceTab = 'library' | 'knowledge' | 'ingest' | 'export' | 'geo';
 
 const NAV_ITEMS: Array<{
   id: WorkspaceTab;
@@ -53,6 +59,7 @@ const NAV_ITEMS: Array<{
   icon: typeof BookOpen;
 }> = [
   { id: 'library', label: 'Kho tri thức', icon: BookOpen },
+  { id: 'knowledge', label: 'Knowledge Graph & SVG', icon: Network },
   { id: 'ingest', label: 'Thu thập YouTube', icon: Radio },
   { id: 'export', label: 'Xuất dữ liệu', icon: Download },
   { id: 'geo', label: 'GEO & AI Search', icon: Globe },
@@ -318,6 +325,15 @@ export default function App() {
               onSelectVideo={setSelectedSlug}
               onGoToIngest={() => setActiveTab('ingest')}
             />
+          )}
+
+          {activeTab === 'knowledge' && (
+            <Suspense fallback={<ViewSkeleton />}>
+              <KnowledgeGraphView
+                isAdmin={isAdmin}
+                onRequireAdmin={() => setAuthModalOpen(true)}
+              />
+            </Suspense>
           )}
 
           {activeTab === 'ingest' && (

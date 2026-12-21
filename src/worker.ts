@@ -23,9 +23,11 @@ import {
 } from './modules/ingest/infrastructure/d1-job.repo';
 import { R2RawStorageRepository } from './modules/ingest/infrastructure/r2-raw.repo';
 import { YouTubeFetcher } from './modules/ingest/infrastructure/youtube.fetcher';
+import { consumeIngestQueue } from './modules/ingest/queueConsumer';
 import { D1VideoRepository } from './modules/knowledge/infrastructure/d1-video.repo';
 import { KVVideoCache } from './modules/knowledge/infrastructure/kv-video.cache';
 import { registerAdminRoutes } from './worker/routes/admin.routes';
+import { registerKnowledgeGraphRoutes } from './worker/routes/knowledge-graph.routes';
 import { registerPublicRoutes } from './worker/routes/public.routes';
 
 export interface CreateWorkerAppOptions {
@@ -89,6 +91,7 @@ export function createWorkerApp(
       !path.startsWith('/api/auth/') &&
       path !== '/api/export/formats' &&
       path !== '/robots.txt' &&
+      !path.startsWith('/api/v1/svg/') &&
       !path.startsWith('/api/files/');
     if (requiresDatabase && c.env.DB) {
       await ensureAppSchema(c.env.DB);
@@ -117,6 +120,7 @@ export function createWorkerApp(
   });
 
   registerPublicRoutes(app, { isAuthInitialized: options?.isAuthInitialized });
+  registerKnowledgeGraphRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
   registerAdminRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
 
   app.all('/api/*', (c) => {
@@ -217,44 +221,6 @@ export default {
   },
 
   async queue(batch: WorkerQueueBatch, env: Env): Promise<void> {
-    const logger = createLogger('worker.queue');
-    const kv = resolveKvBinding(env);
-    const r2 = resolveR2Binding(env);
-    if (!env.DB || !kv || !r2) {
-      return;
-    }
-
-    await ensureD1Schema(env.DB);
-
-    const jobRepo = new D1IngestJobRepository(env.DB);
-    const cache = new KVVideoCache(kv);
-    const useCase = new IngestYouTubeUseCase({
-      fetcher: new YouTubeFetcher({ youtubeApiKey: env.YOUTUBE_API_KEY }),
-      rawStorage: new R2RawStorageRepository(r2),
-      jobRepo,
-      channelRepo: new D1ChannelRepository(env.DB),
-      videoRepo: new D1VideoRepository(env.DB),
-      cache,
-      siteUrl: env.PUBLIC_SITE_URL ?? DEFAULT_PUBLIC_SITE_URL,
-    });
-
-    for (const msg of batch.messages) {
-      try {
-        await useCase.processSingleVideo(
-          msg.body.videoId,
-          msg.body.channelId,
-          false,
-        );
-        const updated = await jobRepo.incrementProgress(msg.body.jobId, { processed: 1 });
-        if (updated) await cache.setJobStatus(updated);
-        msg.ack();
-      } catch (err) {
-        logger.error('Queue message processing failed', {
-          videoId: msg.body.videoId,
-          reason: err instanceof Error ? err.message : 'unknown',
-        });
-        msg.retry();
-      }
-    }
+    await consumeIngestQueue(batch, env);
   },
 };
