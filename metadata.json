@@ -1,0 +1,6 @@
+{
+  "name": "YT-SEO & GEO Cloudflare Engine",
+  "description": "YouTube-to-Cloudflare SEO & GEO Knowledge Engine built with Clean Architecture and Modular Monolith on Workers, D1, R2, KV, and Queues.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
