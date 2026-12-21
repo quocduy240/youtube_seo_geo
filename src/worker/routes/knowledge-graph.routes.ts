@@ -171,8 +171,7 @@ export function registerKnowledgeGraphRoutes(
 
     const limit = Number.parseInt(c.req.query('limit') ?? '30', 10) || 30;
     const repo = new KnowledgeRepository(c.env.DB);
-    const allBriefs = await repo.listSatelliteBriefs(limit);
-    const items = includeDrafts ? allBriefs : allBriefs.filter((b) => b.status !== 'draft');
+    const items = await repo.listSatelliteBriefs(limit, { publicOnly: !includeDrafts });
     const body = JSON.stringify({ ok: true, data: items, meta: { total: items.length } });
 
     if (includeDrafts) {
@@ -199,7 +198,7 @@ export function registerKnowledgeGraphRoutes(
       const [entities, atoms, briefs, videos] = await Promise.all([
         repo.listEntities({ limit: 50 }),
         repo.listAtoms({ status: includeDrafts ? 'all' : 'approved', limit: 50 }),
-        repo.listSatelliteBriefs(10),
+        repo.listSatelliteBriefs(10, { publicOnly: !includeDrafts }),
         videoRepo.listAllForGeo(20),
       ]);
       const siteUrl = resolveSiteUrl(c.env.PUBLIC_SITE_URL, c.req.url);
@@ -231,7 +230,7 @@ export function registerKnowledgeGraphRoutes(
       const [entities, atoms, briefs] = await Promise.all([
         repo.listEntities({ limit: 100 }),
         repo.listAtoms({ status: includeDrafts ? 'all' : 'approved', limit: 100 }),
-        repo.listSatelliteBriefs(20),
+        repo.listSatelliteBriefs(20, { publicOnly: !includeDrafts }),
       ]);
       const siteUrl = resolveSiteUrl(c.env.PUBLIC_SITE_URL, c.req.url);
       return buildKnowledgeGraphLlmsSection({ siteUrl, entities, atoms, briefs, detailed });
@@ -455,13 +454,12 @@ export function registerKnowledgeGraphRoutes(
 
     const includeDrafts = body?.includeDrafts === true;
     const repo = new KnowledgeRepository(c.env.DB);
-    const [entities, atoms, links, allBriefs] = await Promise.all([
+    const [entities, atoms, links, briefs] = await Promise.all([
       repo.listEntities({ limit: 200 }),
       repo.listAtoms({ status: includeDrafts ? 'all' : 'approved', limit: 200 }),
       repo.listLinks(500),
-      repo.listSatelliteBriefs(50),
+      repo.listSatelliteBriefs(50, { publicOnly: !includeDrafts }),
     ]);
-    const briefs = includeDrafts ? allBriefs : allBriefs.filter((b) => b.status !== 'draft');
 
     const artifact = strategy.export({
       siteUrl: resolveSiteUrl(c.env.PUBLIC_SITE_URL, c.req.url),

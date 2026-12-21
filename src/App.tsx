@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import {
   BookOpen,
   Download,
+  FileSearch,
   FileText,
   Globe,
   Lock,
@@ -41,6 +42,11 @@ const IngestStudioView = lazy(() =>
     default: m.IngestStudioView,
   })),
 );
+const ResearchStudioView = lazy(() =>
+  import('./frontend/components/ResearchStudioView').then((m) => ({
+    default: m.ResearchStudioView,
+  })),
+);
 const KnowledgeGraphView = lazy(() =>
   import('./frontend/components/KnowledgeGraphView').then((m) => ({
     default: m.KnowledgeGraphView,
@@ -57,7 +63,7 @@ const VideoDetailDrawer = lazy(() =>
   })),
 );
 
-type WorkspaceTab = 'library' | 'knowledge' | 'articles' | 'ingest' | 'export' | 'geo';
+type WorkspaceTab = 'library' | 'knowledge' | 'articles' | 'research' | 'ingest' | 'export' | 'geo';
 
 const NAV_ITEMS: Array<{
   id: WorkspaceTab;
@@ -68,6 +74,7 @@ const NAV_ITEMS: Array<{
   { id: 'knowledge', label: 'Knowledge Graph & SVG', icon: Network },
   { id: 'articles', label: 'Bài viết', icon: FileText },
   { id: 'ingest', label: 'Thu thập YouTube', icon: Radio },
+  { id: 'research', label: 'Deep Research', icon: FileSearch },
   { id: 'export', label: 'Xuất dữ liệu', icon: Download },
   { id: 'geo', label: 'GEO & AI Search', icon: Globe },
 ];
@@ -361,6 +368,18 @@ export default function App() {
                 jobs={jobs}
                 onRequireAdmin={() => setAuthModalOpen(true)}
                 onDataUpdated={handleDataChanged}
+              />
+            </Suspense>
+          )}
+
+          {activeTab === 'research' && (
+            <Suspense fallback={<ViewSkeleton />}>
+              <ResearchStudioView
+                isAdmin={isAdmin}
+                onRequireAdmin={() => setAuthModalOpen(true)}
+                onOpenKnowledge={() => setActiveTab('knowledge')}
+                onOpenArticles={() => setActiveTab('articles')}
+                onOpenExport={() => setActiveTab('export')}
               />
             </Suspense>
           )}

@@ -14,6 +14,8 @@ export interface StoredEntityRow {
 }
 
 export interface StoredKnowledgeAtomRow {
+  source_type?: string;
+  source_id?: string | null;
   id: string;
   video_id: string;
   slug: string;

@@ -31,6 +31,7 @@ import { registerEvidenceLedgerRoutes } from './routes/evidence-ledger.routes';
 import { registerKnowledgeCompilerRoutes } from './routes/knowledge-compiler.routes';
 import { registerKnowledgeGraphRoutes } from './routes/knowledge-graph.routes';
 import { registerPublicRoutes } from './routes/public.routes';
+import { registerResearchRoutes } from './routes/research.routes';
 import { registerSvgRoutes } from './routes/svg.routes';
 
 export interface CreateWorkerAppOptions {
@@ -129,6 +130,7 @@ export function createWorkerApp(
   registerEvidenceLedgerRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
   registerKnowledgeGraphRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
   registerKnowledgeCompilerRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
+  registerResearchRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
   registerCloudSyncRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
   registerArticleRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
   registerAdminRoutes(app, { customTokenVerifier: options?.customTokenVerifier });

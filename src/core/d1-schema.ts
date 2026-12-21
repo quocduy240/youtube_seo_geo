@@ -18,6 +18,7 @@ const CORE_TABLE_NAMES = [
   'atom_evidence',
   'rejected_claims',
   'article_revisions',
+  'research_documents',
 ] as const;
 
 /**
@@ -226,6 +227,8 @@ export const D1_CORE_DDL_STATEMENTS: readonly string[] = [
   )`,
   'CREATE INDEX IF NOT EXISTS idx_article_revisions_video ON article_revisions(video_id, created_at DESC)',
   'CREATE INDEX IF NOT EXISTS idx_article_revisions_created ON article_revisions(created_at DESC)',
+  `CREATE TABLE IF NOT EXISTS research_documents (id TEXT PRIMARY KEY, title TEXT NOT NULL, filename TEXT NOT NULL, r2_key TEXT NOT NULL, content_hash TEXT UNIQUE NOT NULL, char_count INTEGER NOT NULL DEFAULT 0, chunk_count INTEGER NOT NULL DEFAULT 0, next_chunk INTEGER NOT NULL DEFAULT 0, atom_count INTEGER NOT NULL DEFAULT 0, unverified_quotes INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'uploaded' CHECK (status IN ('uploaded', 'extracting', 'partial', 'extracted', 'failed')), last_error TEXT, uploaded_by TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+  'CREATE INDEX IF NOT EXISTS idx_research_documents_created ON research_documents(created_at DESC)',
 ];
 
 const D1_OPTIONAL_COLUMN_UPGRADES: readonly string[] = [
@@ -237,6 +240,9 @@ const D1_OPTIONAL_COLUMN_UPGRADES: readonly string[] = [
   'ALTER TABLE knowledge_atoms ADD COLUMN transcript_version_id TEXT',
   "ALTER TABLE videos ADD COLUMN transcript_source TEXT DEFAULT 'auto'",
   'ALTER TABLE videos ADD COLUMN needs_enrich INTEGER DEFAULT 0',
+  "ALTER TABLE knowledge_atoms ADD COLUMN source_type TEXT NOT NULL DEFAULT 'video'",
+  'ALTER TABLE knowledge_atoms ADD COLUMN source_id TEXT',
+  'CREATE INDEX IF NOT EXISTS idx_atoms_source ON knowledge_atoms(source_type, source_id)',
 ];
 
 /**

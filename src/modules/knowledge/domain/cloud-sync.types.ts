@@ -63,6 +63,8 @@ export interface CloudImportPayload {
   atoms?: Array<{
     id?: string;
     videoId: string;
+    sourceType?: 'video' | 'research';
+    sourceId?: string | null;
     slug?: string;
     title: string;
     intentCluster?: IntentCluster;

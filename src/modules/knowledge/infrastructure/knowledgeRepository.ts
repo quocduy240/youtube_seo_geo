@@ -24,7 +24,7 @@ import {
 } from './knowledgeRowMappers';
 
 const ATOM_SELECT_COLUMNS =
-  'id, video_id, slug, title, intent_cluster, awareness_stage, bluf_answer, actionable_steps_json, evidence_quote, start_sec, end_sec, speaker, ymyl_disclaimer_required, svg_template, svg_data_json, status, reviewed_at, reviewer_email, created_at, updated_at';
+  'id, video_id, slug, title, intent_cluster, awareness_stage, bluf_answer, actionable_steps_json, evidence_quote, start_sec, end_sec, speaker, ymyl_disclaimer_required, svg_template, svg_data_json, status, reviewed_at, reviewer_email, created_at, updated_at, source_type, source_id';
 
 /**
  * Pure parameterized Cloudflare D1 repository for Knowledge Graph entities,
@@ -120,6 +120,8 @@ export class KnowledgeRepository {
   async upsertKnowledgeAtom(input: {
     id?: string;
     videoId: string;
+    sourceType?: 'video' | 'research';
+    sourceId?: string | null;
     slug?: string;
     title: string;
     intentCluster: IntentCluster;
@@ -152,27 +154,13 @@ export class KnowledgeRepository {
 
     await this.db
       .prepare(
-        "INSERT INTO knowledge_atoms (id, video_id, slug, title, intent_cluster, awareness_stage, bluf_answer, actionable_steps_json, evidence_quote, start_sec, end_sec, speaker, ymyl_disclaimer_required, svg_template, svg_data_json, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(slug) DO UPDATE SET title = excluded.title, intent_cluster = excluded.intent_cluster, awareness_stage = excluded.awareness_stage, bluf_answer = excluded.bluf_answer, actionable_steps_json = excluded.actionable_steps_json, evidence_quote = excluded.evidence_quote, start_sec = excluded.start_sec, end_sec = excluded.end_sec, speaker = excluded.speaker, ymyl_disclaimer_required = excluded.ymyl_disclaimer_required, svg_template = excluded.svg_template, svg_data_json = excluded.svg_data_json, status = CASE WHEN knowledge_atoms.title != excluded.title OR knowledge_atoms.bluf_answer != excluded.bluf_answer OR knowledge_atoms.actionable_steps_json != excluded.actionable_steps_json OR knowledge_atoms.evidence_quote != excluded.evidence_quote THEN 'draft' ELSE knowledge_atoms.status END, reviewed_at = CASE WHEN knowledge_atoms.title != excluded.title OR knowledge_atoms.bluf_answer != excluded.bluf_answer OR knowledge_atoms.actionable_steps_json != excluded.actionable_steps_json OR knowledge_atoms.evidence_quote != excluded.evidence_quote THEN NULL ELSE knowledge_atoms.reviewed_at END, reviewer_email = CASE WHEN knowledge_atoms.title != excluded.title OR knowledge_atoms.bluf_answer != excluded.bluf_answer OR knowledge_atoms.actionable_steps_json != excluded.actionable_steps_json OR knowledge_atoms.evidence_quote != excluded.evidence_quote THEN NULL ELSE knowledge_atoms.reviewer_email END, updated_at = excluded.updated_at",
+        "INSERT INTO knowledge_atoms (id, video_id, slug, title, intent_cluster, awareness_stage, bluf_answer, actionable_steps_json, evidence_quote, start_sec, end_sec, speaker, ymyl_disclaimer_required, svg_template, svg_data_json, status, created_at, updated_at, source_type, source_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(slug) DO UPDATE SET title = excluded.title, intent_cluster = excluded.intent_cluster, awareness_stage = excluded.awareness_stage, bluf_answer = excluded.bluf_answer, actionable_steps_json = excluded.actionable_steps_json, evidence_quote = excluded.evidence_quote, start_sec = excluded.start_sec, end_sec = excluded.end_sec, speaker = excluded.speaker, ymyl_disclaimer_required = excluded.ymyl_disclaimer_required, svg_template = excluded.svg_template, svg_data_json = excluded.svg_data_json, status = CASE WHEN knowledge_atoms.title != excluded.title OR knowledge_atoms.bluf_answer != excluded.bluf_answer OR knowledge_atoms.actionable_steps_json != excluded.actionable_steps_json OR knowledge_atoms.evidence_quote != excluded.evidence_quote THEN 'draft' ELSE knowledge_atoms.status END, reviewed_at = CASE WHEN knowledge_atoms.title != excluded.title OR knowledge_atoms.bluf_answer != excluded.bluf_answer OR knowledge_atoms.actionable_steps_json != excluded.actionable_steps_json OR knowledge_atoms.evidence_quote != excluded.evidence_quote THEN NULL ELSE knowledge_atoms.reviewed_at END, reviewer_email = CASE WHEN knowledge_atoms.title != excluded.title OR knowledge_atoms.bluf_answer != excluded.bluf_answer OR knowledge_atoms.actionable_steps_json != excluded.actionable_steps_json OR knowledge_atoms.evidence_quote != excluded.evidence_quote THEN NULL ELSE knowledge_atoms.reviewer_email END, updated_at = excluded.updated_at",
       )
       .bind(
-        id,
-        input.videoId,
-        slug,
-        cleanTitle,
-        input.intentCluster,
-        input.awarenessStage,
-        blufAnswer,
-        JSON.stringify(actionableSteps),
-        evidenceQuote,
-        startSec,
-        endSec,
-        speaker,
-        ymylFlag,
-        input.svgTemplate ?? null,
-        input.svgData ? JSON.stringify(input.svgData) : null,
-        status,
-        now,
-        now,
+        id, input.videoId, slug, cleanTitle, input.intentCluster, input.awarenessStage,
+        blufAnswer, JSON.stringify(actionableSteps), evidenceQuote, startSec, endSec, speaker,
+        ymylFlag, input.svgTemplate ?? null, input.svgData ? JSON.stringify(input.svgData) : null,
+        status, now, now, input.sourceType ?? 'video', input.sourceId ?? null,
       )
       .run();
 
@@ -181,6 +169,8 @@ export class KnowledgeRepository {
       stored ?? {
         id,
         videoId: input.videoId,
+        sourceType: input.sourceType ?? 'video',
+        sourceId: input.sourceId ?? null,
         slug,
         title: cleanTitle,
         intentCluster: input.intentCluster,
@@ -369,13 +359,21 @@ export class KnowledgeRepository {
     };
   }
 
-  async listSatelliteBriefs(limit = 50): Promise<SatelliteBriefRecord[]> {
+  async setSatelliteBriefStatus(slug: string, status: 'draft' | 'ready'): Promise<void> {
+    await this.db
+      .prepare('UPDATE satellite_briefs SET status = ?, updated_at = ? WHERE slug = ?')
+      .bind(status, new Date().toISOString(), slug)
+      .run();
+  }
+
+  /** `publicOnly` loại bản nháp; dùng cho mọi bề mặt công khai. */
+  async listSatelliteBriefs(limit = 50, options?: { publicOnly?: boolean }): Promise<SatelliteBriefRecord[]> {
     const safeLimit = Math.min(Math.max(limit, 1), 200);
     const result = await this.db
       .prepare(
-        'SELECT id, slug, title, target_keyword, intent_cluster, bluf_summary, atom_ids_json, entity_ids_json, svg_template, markdown_content, schema_jsonld, status, created_at, updated_at FROM satellite_briefs ORDER BY updated_at DESC LIMIT ?',
+        'SELECT id, slug, title, target_keyword, intent_cluster, bluf_summary, atom_ids_json, entity_ids_json, svg_template, markdown_content, schema_jsonld, status, created_at, updated_at FROM satellite_briefs WHERE status != ? ORDER BY updated_at DESC LIMIT ?',
       )
-      .bind(safeLimit)
+      .bind(options?.publicOnly ? 'draft' : '', safeLimit)
       .all<SatelliteBriefRow>();
     return (result.results ?? []).map(mapBriefRow);
   }

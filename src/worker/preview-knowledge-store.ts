@@ -141,8 +141,12 @@ export function createKnowledgePreviewStore(options: {
 
       if (sql.includes('FROM satellite_briefs')) {
         options.assertTableExists('satellite_briefs');
-        const list = Array.from(briefs.values());
-        return sql.includes('LIMIT ?') ? list.slice(0, Number(params[0] ?? 50)) : list;
+        let list = Array.from(briefs.values());
+        const filtered = sql.includes('WHERE status != ?');
+        if (filtered) {
+          list = list.filter((brief) => brief.status !== String(params[0]));
+        }
+        return sql.includes('LIMIT ?') ? list.slice(0, Number(params[filtered ? 1 : 0] ?? 50)) : list;
       }
 
       if (sql.includes('FROM satellite_targets')) {
@@ -217,6 +221,8 @@ export function createKnowledgePreviewStore(options: {
         atoms.set(slug, {
           id: prev?.id ?? String(params[0]),
           video_id: String(params[1]),
+          source_type: String(params[18] ?? 'video'),
+          source_id: (params[19] as string | null) ?? null,
           slug,
           title: nextTitle,
           intent_cluster: String(params[4]),
@@ -279,6 +285,14 @@ export function createKnowledgePreviewStore(options: {
           }
         }
         return { success: true, meta: { changes: deleted } };
+      }
+
+      if (sql.startsWith('UPDATE satellite_briefs SET status = ?')) {
+        const brief = briefs.get(String(params[2]));
+        if (brief) {
+          Object.assign(brief, { status: String(params[0]), updated_at: String(params[1]) });
+        }
+        return { success: true, meta: { changes: brief ? 1 : 0 } };
       }
 
       if (sql.startsWith('INSERT INTO satellite_briefs')) {

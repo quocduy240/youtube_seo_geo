@@ -13,6 +13,7 @@ import type { WorkerBindings, WorkerExecutionContext } from '../../core/types';
 import { classifyYmylRisk } from '../../domain/services/RiskClassifier';
 import { D1TranscriptLedgerRepository } from '../../infrastructure/transcript/D1TranscriptLedgerRepository';
 import { D1VideoRepository } from '../../modules/knowledge/infrastructure/d1-video.repo';
+import { KnowledgeRepository } from '../../modules/knowledge/infrastructure/knowledgeRepository';
 import { KnowledgeCompilerRepository } from '../../modules/knowledge/infrastructure/knowledgeCompilerRepository';
 import { KVVideoCache } from '../../modules/knowledge/infrastructure/kv-video.cache';
 import { SatelliteTargetRepository } from '../../modules/knowledge/infrastructure/satelliteTargetRepository';
@@ -226,6 +227,12 @@ export function registerKnowledgeCompilerRoutes(
       nextStatus,
       admin?.email ?? 'quocduy240@gmail.com',
     );
+    if (updated?.sourceType === 'research') {
+      await new KnowledgeRepository(c.env.DB).setSatelliteBriefStatus(
+        updated.slug,
+        nextStatus === 'approved' ? 'ready' : 'draft',
+      );
+    }
 
     const kv = resolveKvBinding(c.env);
     if (kv) {
@@ -233,13 +240,7 @@ export function registerKnowledgeCompilerRoutes(
     }
     purgeEdgeCachePaths(
       resolveSiteUrl(c.env.PUBLIC_SITE_URL, c.req.url),
-      [
-        '/api/v1/atoms',
-        '/api/v1/knowledge/schema',
-        '/api/v1/knowledge/llms',
-        '/api/v1/knowledge/coverage',
-        '/api/v1/knowledge/gap-matrix',
-      ],
+      ['/api/v1/atoms', '/api/v1/briefs', '/api/v1/knowledge/schema', '/api/v1/knowledge/llms', '/api/v1/knowledge/coverage', '/api/v1/knowledge/gap-matrix'],
       getSafeCtx(c),
     );
 

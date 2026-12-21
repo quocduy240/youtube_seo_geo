@@ -44,7 +44,7 @@ export class KnowledgeHubCore {
 
     const [target, briefs, approvedAtoms] = await Promise.all([
       targetSite.trim() ? targetRepo.findTargetByDomain(targetSite) : Promise.resolve(null),
-      repo.listSatelliteBriefs(safeLimit),
+      repo.listSatelliteBriefs(safeLimit, { publicOnly: true }),
       repo.listAtoms({ status: 'approved', limit: 200 }),
     ]);
 
@@ -71,7 +71,7 @@ export class KnowledgeHubCore {
       repo.listEntities({ limit: 200 }),
       repo.listAtoms({ status: 'approved', limit: 200 }),
       repo.listLinks(1000),
-      repo.listSatelliteBriefs(50),
+      repo.listSatelliteBriefs(50, { publicOnly: true }),
     ]);
 
     const entity = entities.find((e) => e.slug === slug) ?? null;
@@ -106,7 +106,7 @@ export class KnowledgeHubCore {
     const [entities, approvedAtoms, briefs] = await Promise.all([
       repo.listEntities({ limit: 100 }),
       repo.listAtoms({ status: 'approved', limit: 100 }),
-      repo.listSatelliteBriefs(20),
+      repo.listSatelliteBriefs(20, { publicOnly: true }),
     ]);
 
     const siteUrl = (this.env.PUBLIC_SITE_URL ?? DEFAULT_PUBLIC_SITE_URL)

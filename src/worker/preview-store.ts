@@ -6,6 +6,7 @@ import type {
 import { buildVideoJsonLd } from '../modules/seo-geo/domain/seo-geo.schema';
 import { createArticlePreviewStore } from './preview-article-store';
 import { createKnowledgePreviewStore } from './preview-knowledge-store';
+import { createResearchPreviewStore } from './preview-research-store';
 import { createTranscriptPreviewStore } from './preview-transcript-store';
 
 interface StoredVideoRow {
@@ -300,6 +301,7 @@ export function createLocalCloudflareBindings(options?: {
           'atom_evidence',
           'rejected_claims',
           'article_revisions',
+          'research_documents',
         ],
   );
 
@@ -316,6 +318,7 @@ export function createLocalCloudflareBindings(options?: {
   });
   const transcriptStore = createTranscriptPreviewStore({ assertTableExists });
   const articleStore = createArticlePreviewStore({ assertTableExists });
+  const researchStore = createResearchPreviewStore({ assertTableExists });
 
   if (options?.seed !== false && !options?.startEmptySchema) {
     const now = '2026-12-18T02:00:00Z';
@@ -448,6 +451,10 @@ export function createLocalCloudflareBindings(options?: {
             assertTableExists('channels');
             return (channels.get(String(params[0])) ?? null) as unknown as T | null;
           }
+          const rsFirst = researchStore.first(sql, params);
+          if (rsFirst !== undefined) {
+            return rsFirst as unknown as T | null;
+          }
           const kgFirst = knowledgeStore.first(sql, params);
           if (kgFirst !== undefined) {
             return kgFirst as unknown as T | null;
@@ -512,6 +519,10 @@ export function createLocalCloudflareBindings(options?: {
               .sort((a, b) => b.created_at.localeCompare(a.created_at))
               .slice(0, limit);
             return { results: list as unknown as T[] };
+          }
+          const rsAll = researchStore.all(sql, params);
+          if (rsAll !== undefined) {
+            return { results: rsAll as unknown as T[] };
           }
           const kgAll = knowledgeStore.all(sql, params);
           if (kgAll !== undefined) {
@@ -690,6 +701,10 @@ export function createLocalCloudflareBindings(options?: {
             return { success: true, meta: { changes: job ? 1 : 0 } };
           }
 
+          const rsRun = researchStore.run(sql, params);
+          if (rsRun !== undefined) {
+            return rsRun;
+          }
           const kgRun = knowledgeStore.run(sql, params);
           if (kgRun !== undefined) {
             return kgRun;

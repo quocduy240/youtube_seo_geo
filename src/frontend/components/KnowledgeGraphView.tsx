@@ -347,7 +347,9 @@ export function KnowledgeGraphView({
                             {INTENT_LABELS[atom.intentCluster] ?? atom.intentCluster}
                           </span>
                           <span>
-                            {atom.startSec}s–{atom.endSec}s
+                            {atom.sourceType === 'research'
+                              ? 'Từ báo cáo'
+                              : `${atom.startSec}s–${atom.endSec}s`}
                           </span>
                         </div>
                       </div>

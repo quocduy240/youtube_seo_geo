@@ -55,6 +55,9 @@ export interface EntityRecord {
 export interface KnowledgeAtom {
   id: string;
   videoId: string;
+  /** 'research' nghĩa là videoId chứa mã báo cáo, không phải video YouTube. */
+  sourceType?: 'video' | 'research';
+  sourceId?: string | null;
   slug: string;
   title: string;
   intentCluster: IntentCluster;

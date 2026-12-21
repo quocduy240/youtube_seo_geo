@@ -302,7 +302,7 @@ test('GĐ0 B5: GeminiAtomExtractor reads output_text first and throws Extraction
 });
 
 test('GĐ0 B6 & B11: Sitemap, JSON-LD, SSR, and llms.txt all emit canonical /video/:slug URLs', async () => {
-  assert.equal(CACHE_VERSION, 'v4');
+  assert.equal(CACHE_VERSION, 'v5');
   const env = createTestEnv({ seed: true });
   const repo = new D1VideoRepository(env.DB);
   const videos = await repo.listAllForGeo(10);

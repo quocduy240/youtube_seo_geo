@@ -106,7 +106,7 @@ export class SatelliteBriefMdStrategy implements KnowledgeExportStrategy {
         }
         if (atom.evidenceQuote) {
           lines.push(
-            `> "${sanitizeYmylText(atom.evidenceQuote)}" — *${atom.speaker}* (${atom.startSec}s–${atom.endSec}s)`,
+            `> "${sanitizeYmylText(atom.evidenceQuote)}" — *${atom.speaker}*${atom.sourceType === 'research' ? '' : ` (${atom.startSec}s–${atom.endSec}s)`}`,
           );
           lines.push('');
         }

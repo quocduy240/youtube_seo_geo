@@ -27,6 +27,8 @@ export interface EntityRow {
 export interface KnowledgeAtomRow {
   id: string;
   video_id: string;
+  source_type?: string | null;
+  source_id?: string | null;
   slug: string;
   title: string;
   intent_cluster: string;
@@ -118,6 +120,8 @@ export function mapAtomRow(row: KnowledgeAtomRow): KnowledgeAtom {
   return {
     id: row.id,
     videoId: row.video_id,
+    sourceType: row.source_type === 'research' ? 'research' : 'video',
+    sourceId: row.source_id ?? null,
     slug: row.slug,
     title: row.title,
     intentCluster: (row.intent_cluster as IntentCluster) || 'dinh_duong',

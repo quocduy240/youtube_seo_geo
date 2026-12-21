@@ -5,6 +5,8 @@ import {
 } from '../../../core/config';
 import { ExternalServiceError, ValidationError } from '../../../core/errors';
 import type { Env } from '../../../core/types';
+import { auditArticle } from '../../../domain/article/ArticleAuditor';
+import { D1ArticleRepository } from '../../../infrastructure/article/D1ArticleRepository';
 import {
   D1ChannelRepository,
   D1IngestJobRepository,
@@ -40,7 +42,7 @@ export type { BackupSummary, CloudImportPayload, WarmupSummary };
 const MAX_IMPORT_ITEMS = 500;
 
 /**
- * Reads live Cloudflare D1 state and pre-populates all global KV `v3:` caches.
+ * Reads live Cloudflare D1 state and pre-populates all global KV `v5:` caches.
  */
 export async function warmCloudflareKvCache(env: Env, siteUrl: string): Promise<WarmupSummary> {
   const kv = resolveKvBinding(env);
@@ -53,9 +55,10 @@ export async function warmCloudflareKvCache(env: Env, siteUrl: string): Promise<
   const jobRepo = new D1IngestJobRepository(env.DB);
   const knowledgeRepo = new KnowledgeRepository(env.DB);
   const compilerRepo = new KnowledgeCompilerRepository(env.DB);
+  const articleRepo = new D1ArticleRepository(env.DB);
   const kvCache = new KVVideoCache(kv);
 
-  const [videoPage, channels, jobs, allVideos, entities, approvedAtoms, briefs, gapMatrix, coverage] =
+  const [videoPage, channels, jobs, allVideos, entities, approvedAtoms, briefs, gapMatrix, coverage, latestArticles] =
     await Promise.all([
       videoRepo.searchSummaries({ page: 1, limit: 24 }),
       channelRepo.listAll(),
@@ -63,9 +66,10 @@ export async function warmCloudflareKvCache(env: Env, siteUrl: string): Promise<
       videoRepo.listAllForGeo(500),
       knowledgeRepo.listEntities({ limit: 100 }),
       knowledgeRepo.listAtoms({ status: 'approved', limit: 100 }),
-      knowledgeRepo.listSatelliteBriefs(20),
+      knowledgeRepo.listSatelliteBriefs(20, { publicOnly: true }),
       compilerRepo.getContentGapMatrix(),
       compilerRepo.getGeoCoverageReport(),
+      articleRepo.list(200).catch(() => []),
     ]);
 
   const bootstrapPayload = {
@@ -76,7 +80,10 @@ export async function warmCloudflareKvCache(env: Env, siteUrl: string): Promise<
   };
   const llmsCompact = generateLlmsTxt(allVideos, siteUrl, false);
   const llmsFull = generateLlmsTxt(allVideos, siteUrl, true);
-  const sitemapXml = generateSitemapXml(allVideos, siteUrl);
+  const publishedArticles = latestArticles
+    .filter((item) => auditArticle(item.article).publishable)
+    .map((item) => ({ slug: item.article.slug, updatedAt: item.article.updatedAt }));
+  const sitemapXml = generateSitemapXml(allVideos, siteUrl, publishedArticles);
   const schemaBody = JSON.stringify({
     ok: true,
     data: buildGeoSchemaGraph({
@@ -293,7 +300,7 @@ export async function importCloudflareDataset(
   for (const atom of source.atoms ?? []) {
     if (!atom?.videoId?.trim() || !atom?.title?.trim() || !atom?.blufAnswer?.trim()) continue;
     await knowledgeRepo.upsertKnowledgeAtom({
-      id: atom.id, videoId: atom.videoId.trim(), slug: atom.slug, title: atom.title,
+      id: atom.id, videoId: atom.videoId.trim(), sourceType: atom.sourceType, sourceId: atom.sourceId, slug: atom.slug, title: atom.title,
       intentCluster: atom.intentCluster ?? 'dinh_duong', awarenessStage: atom.awarenessStage ?? 'education',
       blufAnswer: atom.blufAnswer, actionableSteps: atom.actionableSteps ?? [],
       evidenceQuote: atom.evidenceQuote ?? '', startSec: atom.startSec ?? 0, endSec: atom.endSec ?? 0,
