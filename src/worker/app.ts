@@ -23,7 +23,9 @@ import { GeminiAtomExtractor } from '../modules/knowledge/infrastructure/geminiA
 import { KnowledgeCompilerRepository } from '../modules/knowledge/infrastructure/knowledgeCompilerRepository';
 import { KnowledgeRepository } from '../modules/knowledge/infrastructure/knowledgeRepository';
 import { KVVideoCache } from '../modules/knowledge/infrastructure/kv-video.cache';
+import { runNightlyArticleUpgrades } from '../infrastructure/article/composeArticle';
 import { registerAdminRoutes } from './routes/admin.routes';
+import { registerArticleRoutes } from './routes/article.routes';
 import { registerCloudSyncRoutes, warmCloudflareKvCache } from './routes/cloud-sync.routes';
 import { registerEvidenceLedgerRoutes } from './routes/evidence-ledger.routes';
 import { registerKnowledgeCompilerRoutes } from './routes/knowledge-compiler.routes';
@@ -128,6 +130,7 @@ export function createWorkerApp(
   registerKnowledgeGraphRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
   registerKnowledgeCompilerRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
   registerCloudSyncRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
+  registerArticleRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
   registerAdminRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
 
   app.all('/api/*', (c) => {
@@ -285,9 +288,17 @@ export async function runScheduledMaintenance(
     );
   }
 
+  const upgradedArticles = await runNightlyArticleUpgrades(env).catch((err) => {
+    logger.warn('Optional nightly article upgrade failed', {
+      message: err instanceof Error ? err.message : String(err),
+    });
+    return 0;
+  });
+
   logger.info('Completed scheduled maintenance pass', {
     enrichedCount,
     syncedChannels,
+    upgradedArticles,
   });
 
   return { enrichedCount, syncedChannels };

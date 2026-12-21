@@ -1,7 +1,8 @@
 import { Hono, type Context } from 'hono';
 import { requireAdminAuth } from '../../core/auth.middleware';
-import { DEFAULT_PUBLIC_SITE_URL } from '../../core/config';
+import { buildR2Key, DEFAULT_PUBLIC_SITE_URL, resolveR2Binding } from '../../core/config';
 import { purgeEdgeCachePaths } from '../../core/edge-cache';
+import { NotFoundError, ValidationError } from '../../core/errors';
 import type { WorkerBindings, WorkerExecutionContext } from '../../core/types';
 import {
   createCloudflareD1BackupToR2,
@@ -68,6 +69,26 @@ export function registerCloudSyncRoutes(
     const siteUrl = resolveSiteUrl(c.env.PUBLIC_SITE_URL, c.req.url);
     const summary = await createCloudflareD1BackupToR2(c.env, siteUrl);
     return c.json({ ok: true, data: summary }, 201);
+  });
+
+  app.get('/api/v1/cloud/backup/:snapshotId', adminGuard, async (c) => {
+    const snapshotId = (c.req.param('snapshotId') ?? '').trim();
+    if (!/^[a-zA-Z0-9._-]{4,120}$/.test(snapshotId)) {
+      throw new ValidationError('Mã bản sao lưu không hợp lệ');
+    }
+    const object = await resolveR2Binding(c.env)?.get(buildR2Key.backup(snapshotId));
+    if (!object) {
+      throw new NotFoundError('Không tìm thấy bản sao lưu');
+    }
+    const body = await object.text();
+    return new Response(body, {
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${snapshotId}.json"`,
+        'Content-Length': String(new TextEncoder().encode(body).byteLength),
+        'Cache-Control': 'no-store',
+      },
+    });
   });
 
   app.post('/api/v1/cloud/import', adminGuard, async (c) => {

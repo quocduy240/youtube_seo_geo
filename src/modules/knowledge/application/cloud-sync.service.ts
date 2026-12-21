@@ -184,7 +184,7 @@ export async function createCloudflareD1BackupToR2(env: Env, siteUrl: string): P
   return {
     snapshotId,
     r2Key,
-    downloadUrl: `/api/files/${r2Key}`,
+    downloadUrl: `/api/v1/cloud/backup/${snapshotId}`,
     bytes: new TextEncoder().encode(payloadJson).byteLength,
     counts,
     generatedAt,

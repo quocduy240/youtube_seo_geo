@@ -14,11 +14,10 @@ import {
 import { enforceKvIpRateLimit } from '../../core/edge-security';
 import { NotFoundError, ValidationError } from '../../core/errors';
 import type { WorkerBindings, WorkerExecutionContext } from '../../core/types';
+import { auditArticle } from '../../domain/article/ArticleAuditor';
+import { D1ArticleRepository } from '../../infrastructure/article/D1ArticleRepository';
 import { createDefaultExportRegistry } from '../../modules/export/application/run-export.usecase';
-import {
-  D1ChannelRepository,
-  D1IngestJobRepository,
-} from '../../modules/ingest/infrastructure/d1-job.repo';
+import { D1ChannelRepository, D1IngestJobRepository } from '../../modules/ingest/infrastructure/d1-job.repo';
 import { D1VideoRepository } from '../../modules/knowledge/infrastructure/d1-video.repo';
 import { KVVideoCache } from '../../modules/knowledge/infrastructure/kv-video.cache';
 import {
@@ -30,6 +29,7 @@ import {
   renderVideoSeoHtmlPage,
 } from '../../modules/seo-geo/application/video-ssr.renderer';
 
+const PUBLIC_R2_PREFIXES = ['uploads/', 'exports/', 'og/'] as const;
 const SAFE_R2_KEY_REGEX = /^[a-zA-Z0-9._/-]{1,200}$/;
 
 function resolveSiteUrl(envSiteUrl: string | undefined, requestUrl: string): string {
@@ -417,9 +417,16 @@ export function registerPublicRoutes(
 
     if (!xml) {
       const repo = new D1VideoRepository(c.env.DB);
-      const videos = await repo.listAllForGeo(500);
+      const articleRepo = new D1ArticleRepository(c.env.DB);
+      const [videos, latestArticles] = await Promise.all([
+        repo.listAllForGeo(500),
+        articleRepo.list(200).catch(() => []),
+      ]);
+      const publishedArticles = latestArticles
+        .filter((item) => auditArticle(item.article).publishable)
+        .map((item) => ({ slug: item.article.slug, updatedAt: item.article.updatedAt }));
       const siteUrl = resolveSiteUrl(c.env.PUBLIC_SITE_URL, c.req.url);
-      xml = generateSitemapXml(videos, siteUrl);
+      xml = generateSitemapXml(videos, siteUrl, publishedArticles);
       if (cache) {
         const writeTask = cache.setSitemapXml(xml).catch(() => undefined);
         const ctx = getSafeCtx(c);
@@ -427,29 +434,27 @@ export function registerPublicRoutes(
         else await writeTask;
       }
     }
-
     return createEdgeCachedResponse({
       request: c.req.raw,
       body: xml,
       contentType: 'application/xml; charset=utf-8',
-      cacheOptions: {
-        browserTtlSeconds: 300,
-        edgeTtlSeconds: 1800,
-        staleWhileRevalidateSeconds: 3600,
-      },
+      cacheOptions: { browserTtlSeconds: 300, edgeTtlSeconds: 1800, staleWhileRevalidateSeconds: 3600 },
       ctx: getSafeCtx(c),
     });
   });
 
   const handleR2File = async (c: Context<WorkerBindings>, headOnly: boolean) => {
-    if (!headOnly) {
-      const edgeHit = await matchEdgeCache(c.req.raw);
-      if (edgeHit) return edgeHit;
-    }
-
     const key = (c.req.param('key') ?? '').trim();
     if (!SAFE_R2_KEY_REGEX.test(key) || key.includes('..')) {
       throw new ValidationError('Invalid file key');
+    }
+    if (!PUBLIC_R2_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+      throw new NotFoundError('Không tìm thấy tệp trên R2');
+    }
+
+    if (!headOnly) {
+      const edgeHit = await matchEdgeCache(c.req.raw);
+      if (edgeHit) return edgeHit;
     }
 
     const r2 = resolveR2Binding(c.env);
@@ -478,16 +483,11 @@ export function registerPublicRoutes(
         : 'public, max-age=86400, s-maxage=604800',
     );
     headers.set('X-Edge-Cache', 'MISS');
-
     if (isEtagMatch(c.req.header('If-None-Match') ?? null, object.httpEtag)) {
       headers.set('X-Edge-Cache', 'REVALIDATED');
       return new Response(null, { status: 304, headers });
     }
-
-    if (headOnly) {
-      return new Response(null, { status: 200, headers });
-    }
-
+    if (headOnly) return new Response(null, { status: 200, headers });
     const response = new Response(object.body as BodyInit, { status: 200, headers });
     writeEdgeCache(c.req.raw, response, getSafeCtx(c));
     return response;

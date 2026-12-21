@@ -197,8 +197,12 @@ All DDL lives identically in `migrations/0001_initial_schema.sql`, `migrations/0
 | `POST /api/v1/export/satellite` | Satellite Export Engine (`satellite_md` with auto internal links, `sql_d1`, `kv_bulk` `v3:`, `video_script_json` 60s short video script) |
 | `POST /api/v1/evidence/verify` | Deterministic `EvidenceVerifier` (`>= 6` words verbatim against transcript segments + negation-cut detection) + `RiskClassifier` (`blocked` / `high` / `normal`) |
 | `POST /api/v1/cloud/warmup` | Reads live Cloudflare D1 and pre-warms all global KV `v4:` caches (`bootstrap`, `llms.txt`, `sitemap.xml`, `kg:*`, top 10 videos) + purges stale Edge Cache |
-| `POST /api/v1/cloud/backup` | Snapshots all 7 D1 tables (`channels`, `videos`, `entities`, `knowledge_atoms`, `content_entity_links`, `satellite_briefs`, `satellite_targets`) directly to R2 `backups/snapshot-*.json` |
+| `POST /api/v1/cloud/backup` | Snapshots all 7 D1 tables directly to R2 `backups/snapshot-*.json` (downloaded via authenticated `GET /api/v1/cloud/backup/:snapshotId`; public `/api/files/*` strictly allows `uploads/`, `exports/`, `og/` only) |
 | `POST /api/v1/cloud/import` | Idempotent bulk migration of real JSON datasets/backups into D1 + R2 (`raw/`, `transcripts/`) with automatic KV `v4:` warmup |
+| `GET /api/v1/articles`, `GET /api/v1/articles/:slug` | Lists and inspects append-only `article_revisions` with deterministic SEO/GEO & evidence audit reports |
+| `POST /api/v1/articles/from-video/:videoId`, `PUT /api/v1/articles/:slug`, `POST /api/v1/articles/import` | 0-token article assembly from approved atoms, inline editing with R2 image uploads (`/api/upload`), and re-verified `.html`/`.json` package import |
+| `GET /api/v1/articles/:slug/export?format=html\|md`, `POST /api/v1/articles/:slug/upgrade`, `POST /api/v1/articles/:slug/approve` | Exports standalone HTML/JSON-LD or 0-token AI Studio `.md` brief, budgeted 1-click AI upgrade (`dryRun=1` + KV cache + daily token cap), and optimistic-revision human approval |
+| `GET /bai/:slug` *(Public Edge SSR)* | Serves `publishable` articles only with Edge Cache + ETag and auto-includes them in `/sitemap.xml` (drafts/unpublishable return `404` with `Cache-Control: no-store`) |
 
 ### C. Cloudflare Workers Service Binding RPC (`KnowledgeHubService`)
 Exported from `src/worker.ts` (`extends WorkerEntrypoint<Env>`) for zero-latency internal RPC from satellite Workers on the same Cloudflare account:
@@ -211,7 +215,7 @@ Exported from `src/worker.ts` (`extends WorkerEntrypoint<Env>`) for zero-latency
 ## 6. Local Development vs. Production Deployment
 
 ### Local Development (AI Studio / Node.js)
-- `server.ts` starts an Express server on **port 3000** that mounts the exact same `createWorkerApp()` Hono instance (`src/worker/app.ts`) using in-memory `createLocalCloudflareBindings()` (`src/worker/preview-store.ts` + `src/worker/preview-knowledge-store.ts`) alongside `vite.middlewares`.
+- `server.ts` starts an Express server on **port 3000** that mounts the exact same `createWorkerApp()` Hono instance (`src/worker/app.ts`) using in-memory `createLocalCloudflareBindings()` (`src/worker/preview-store.ts`, `preview-knowledge-store.ts`, `preview-transcript-store.ts`, `preview-article-store.ts`) alongside `vite.middlewares`.
 - In local preview when `ADMIN_TOKEN` is unset, `server.ts` provides a one-time `/api/auth/setup` route backed by an in-memory scrypt hash so the UI can be tested without hardcoding secrets.
 - `vite.config.ts` automatically removes `dist/assets/aistudio/` during `vite build` so internal design specs in `public/assets/aistudio/` are never served on Cloudflare Static Assets.
 
@@ -226,7 +230,7 @@ npm test
 # 3. Build frontend static assets into ./dist
 npm run build
 
-# 4. Apply D1 migrations (0001 -> 0005) to remote ytseogep-db
+# 4. Apply D1 migrations (0001 -> 0006) to remote ytseogep-db
 npx wrangler d1 migrations apply ytseogep-db --remote
 
 # 5. Provision production secrets (one-time per environment)

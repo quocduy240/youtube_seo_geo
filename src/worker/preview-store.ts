@@ -4,6 +4,7 @@ import type {
   R2Bucket,
 } from '@cloudflare/workers-types';
 import { buildVideoJsonLd } from '../modules/seo-geo/domain/seo-geo.schema';
+import { createArticlePreviewStore } from './preview-article-store';
 import { createKnowledgePreviewStore } from './preview-knowledge-store';
 import { createTranscriptPreviewStore } from './preview-transcript-store';
 
@@ -298,6 +299,7 @@ export function createLocalCloudflareBindings(options?: {
           'segments_fts',
           'atom_evidence',
           'rejected_claims',
+          'article_revisions',
         ],
   );
 
@@ -313,6 +315,7 @@ export function createLocalCloudflareBindings(options?: {
     assertTableExists,
   });
   const transcriptStore = createTranscriptPreviewStore({ assertTableExists });
+  const articleStore = createArticlePreviewStore({ assertTableExists });
 
   if (options?.seed !== false && !options?.startEmptySchema) {
     const now = '2026-12-18T02:00:00Z';
@@ -453,6 +456,10 @@ export function createLocalCloudflareBindings(options?: {
           if (trFirst !== undefined) {
             return trFirst as unknown as T | null;
           }
+          const artFirst = articleStore.first(sql, params);
+          if (artFirst !== undefined) {
+            return artFirst as unknown as T | null;
+          }
           return null;
         },
 
@@ -513,6 +520,10 @@ export function createLocalCloudflareBindings(options?: {
           const trAll = transcriptStore.all(sql, params);
           if (trAll !== undefined) {
             return { results: trAll as unknown as T[] };
+          }
+          const artAll = articleStore.all(sql, params);
+          if (artAll !== undefined) {
+            return { results: artAll as unknown as T[] };
           }
           return { results: [] };
         },
@@ -686,6 +697,10 @@ export function createLocalCloudflareBindings(options?: {
           const trRun = transcriptStore.run(sql, params);
           if (trRun !== undefined) {
             return trRun;
+          }
+          const artRun = articleStore.run(sql, params);
+          if (artRun !== undefined) {
+            return artRun;
           }
 
           return { success: true, meta: { changes: 0 } };

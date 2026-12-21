@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import {
   BookOpen,
   Download,
+  FileText,
   Globe,
   Lock,
   LogOut,
@@ -45,13 +46,18 @@ const KnowledgeGraphView = lazy(() =>
     default: m.KnowledgeGraphView,
   })),
 );
+const ArticleStudioView = lazy(() =>
+  import('./frontend/components/ArticleStudioView').then((m) => ({
+    default: m.ArticleStudioView,
+  })),
+);
 const VideoDetailDrawer = lazy(() =>
   import('./frontend/components/VideoDetailDrawer').then((m) => ({
     default: m.VideoDetailDrawer,
   })),
 );
 
-type WorkspaceTab = 'library' | 'knowledge' | 'ingest' | 'export' | 'geo';
+type WorkspaceTab = 'library' | 'knowledge' | 'articles' | 'ingest' | 'export' | 'geo';
 
 const NAV_ITEMS: Array<{
   id: WorkspaceTab;
@@ -60,6 +66,7 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: 'library', label: 'Kho tri thức', icon: BookOpen },
   { id: 'knowledge', label: 'Knowledge Graph & SVG', icon: Network },
+  { id: 'articles', label: 'Bài viết', icon: FileText },
   { id: 'ingest', label: 'Thu thập YouTube', icon: Radio },
   { id: 'export', label: 'Xuất dữ liệu', icon: Download },
   { id: 'geo', label: 'GEO & AI Search', icon: Globe },
@@ -330,6 +337,16 @@ export default function App() {
           {activeTab === 'knowledge' && (
             <Suspense fallback={<ViewSkeleton />}>
               <KnowledgeGraphView
+                isAdmin={isAdmin}
+                onRequireAdmin={() => setAuthModalOpen(true)}
+              />
+            </Suspense>
+          )}
+
+          {activeTab === 'articles' && (
+            <Suspense fallback={<ViewSkeleton />}>
+              <ArticleStudioView
+                videos={videos}
                 isAdmin={isAdmin}
                 onRequireAdmin={() => setAuthModalOpen(true)}
               />

@@ -88,10 +88,19 @@ export function generateLlmsTxt(
   return lines.join('\n').trim() + '\n';
 }
 
+export interface SitemapArticleEntry {
+  slug: string;
+  updatedAt: string;
+}
+
 /**
- * Generates an XML sitemap with Schema/Google `<video:video>` annotations.
+ * Generates an XML sitemap with Schema/Google `<video:video>` annotations and publishable `/bai/:slug` articles.
  */
-export function generateSitemapXml(videos: VideoRecord[], siteUrl: string): string {
+export function generateSitemapXml(
+  videos: VideoRecord[],
+  siteUrl: string,
+  publishedArticles: SitemapArticleEntry[] = [],
+): string {
   const baseUrl = siteUrl.replace(/\/+$/, '');
   const urlNodes = videos.map((video) => {
     const loc = escapeXml(buildVideoPageUrl(baseUrl, video.slug));
@@ -121,10 +130,22 @@ export function generateSitemapXml(videos: VideoRecord[], siteUrl: string): stri
       .join('\n');
   });
 
+  const articleNodes = publishedArticles.map((article) => {
+    const loc = escapeXml(`${baseUrl}/bai/${encodeURIComponent(article.slug)}`);
+    const lastmod = escapeXml((article.updatedAt || new Date().toISOString()).slice(0, 10));
+    return [
+      '  <url>',
+      `    <loc>${loc}</loc>`,
+      `    <lastmod>${lastmod}</lastmod>`,
+      '  </url>',
+    ].join('\n');
+  });
+
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">',
     ...urlNodes,
+    ...articleNodes,
     '</urlset>',
   ].join('\n');
 }

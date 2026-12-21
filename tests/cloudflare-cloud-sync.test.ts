@@ -194,13 +194,26 @@ test('Cloudflare Backup -> R2 Snapshot -> Import into fresh D1 + R2 -> Warmup KV
   assert.ok(backupJson.data.counts.videos >= 1);
   assert.ok(backupJson.data.counts.entities >= 1);
 
-  const r2FileRes = await app.fetch(
+  const blockedPublicR2 = await app.fetch(
+    new Request(`https://ytgeo.duyvo.win/api/files/${backupJson.data.r2Key}`),
+    sourceEnv,
+  );
+  assert.equal(blockedPublicR2.status, 404);
+
+  const unauthDownload = await app.fetch(
     new Request(`https://ytgeo.duyvo.win${backupJson.data.downloadUrl}`),
     sourceEnv,
   );
+  assert.equal(unauthDownload.status, 401);
+
+  const r2FileRes = await app.fetch(
+    new Request(`https://ytgeo.duyvo.win${backupJson.data.downloadUrl}`, {
+      headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
+    }),
+    sourceEnv,
+  );
   assert.equal(r2FileRes.status, 200);
-  assert.equal(r2FileRes.headers.get('Accept-Ranges'), 'bytes');
-  assert.ok(Number(r2FileRes.headers.get('Content-Length')) > 100);
+  assert.equal(r2FileRes.headers.get('Cache-Control'), 'no-store');
   const snapshotPayload = await r2FileRes.text();
 
   const targetEnv = createTestEnv({ seed: false });

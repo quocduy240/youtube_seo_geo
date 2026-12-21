@@ -1,7 +1,7 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 import { Check, CloudUpload, Copy, DatabaseBackup, Download, FileCode2, Zap } from 'lucide-react';
 import type { ExportFormat } from '../../core/types';
-import { apiClient, type ExportApiResult, type ExportFormatMeta } from '../api';
+import { apiClient, getAuthHeaders, type ExportApiResult, type ExportFormatMeta } from '../api';
 import { compilerApi } from '../compilerApi';
 
 interface ExportStudioViewProps {
@@ -80,6 +80,21 @@ export function ExportStudioView({
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [lastBackupUrl, setLastBackupUrl] = useState<string | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const downloadBackup = async (path: string) => {
+    setCloudError(null);
+    const res = await fetch(path, { headers: getAuthHeaders() });
+    if (!res.ok) {
+      setCloudError(`Không tải được bản sao lưu (HTTP ${res.status}).`);
+      return;
+    }
+    const url = URL.createObjectURL(await res.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'ytseogep-backup.json';
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
   const handleCloudWarmup = async () => {
     if (!isAdmin) {
@@ -373,14 +388,14 @@ export function ExportStudioView({
             </p>
           </div>
           {lastBackupUrl && (
-            <a
-              href={lastBackupUrl}
-              download
+            <button
+              type="button"
+              onClick={() => void downloadBackup(lastBackupUrl)}
               className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3.5 text-xs font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap"
             >
               <Download className="h-3.5 w-3.5" />
               Tải bản sao lưu R2 mới nhất
-            </a>
+            </button>
           )}
         </div>
 
