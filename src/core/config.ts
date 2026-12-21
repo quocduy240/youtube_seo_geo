@@ -7,6 +7,11 @@ import type { Env, EnvironmentName, ExportFormat } from './types';
 export const DEFAULT_ADMIN_EMAIL = 'quocduy240@gmail.com' as const;
 
 /**
+ * Official canonical public domain for the ytseogep webapp and GEO endpoints.
+ */
+export const DEFAULT_PUBLIC_SITE_URL = 'https://ytgeo.duyvo.win' as const;
+
+/**
  * Cache key version prefix. Bump whenever cached payload schemas change.
  */
 export const CACHE_VERSION = 'v1' as const;
@@ -42,7 +47,7 @@ export const CACHE_TTL_SECONDS = {
 } as const;
 
 /**
- * Cloudflare Queues processing constraints matching wrangler.toml.
+ * Cloudflare Queues processing constraints matching wrangler.jsonc.
  */
 export const QUEUE_CONFIG = {
   queueName: 'youtube-ingest-queue',
@@ -84,7 +89,7 @@ export const runtimeEnvSchema = z.object({
     .string()
     .trim()
     .url()
-    .default('https://ytseogep.workers.dev'),
+    .default(DEFAULT_PUBLIC_SITE_URL),
   GEMINI_API_KEY: z.string().trim().min(1, 'GEMINI_API_KEY is required'),
   YOUTUBE_API_KEY: z.string().trim().optional().default(''),
   GEMINI_MODEL: z.string().trim().min(1).default(DEFAULT_GEMINI_MODEL),
@@ -122,7 +127,7 @@ export function parseRuntimeConfig(env: Partial<Env>): RuntimeConfig {
   const parsed = runtimeEnvSchema.parse({
     ALLOWED_ADMIN_EMAIL: env.ALLOWED_ADMIN_EMAIL ?? DEFAULT_ADMIN_EMAIL,
     ENVIRONMENT: env.ENVIRONMENT ?? 'production',
-    PUBLIC_SITE_URL: env.PUBLIC_SITE_URL ?? 'https://ytseogep.workers.dev',
+    PUBLIC_SITE_URL: env.PUBLIC_SITE_URL ?? DEFAULT_PUBLIC_SITE_URL,
     GEMINI_API_KEY: env.GEMINI_API_KEY,
     YOUTUBE_API_KEY: env.YOUTUBE_API_KEY,
     GEMINI_MODEL: env.GEMINI_MODEL ?? DEFAULT_GEMINI_MODEL,

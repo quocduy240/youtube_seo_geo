@@ -2,16 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  D1_CORE_DDL_STATEMENTS,
+  D1_FTS_DDL_STATEMENTS,
+} from '../src/core/d1-schema';
 import type { Env } from '../src/core/types';
 import { RunExportUseCase } from '../src/modules/export/application/run-export.usecase';
 import { D1VideoRepository } from '../src/modules/knowledge/infrastructure/d1-video.repo';
 import { createWorkerApp } from '../src/worker';
 import { createLocalCloudflareBindings } from '../src/worker/preview-store';
 
-function createTestEnv(): Env {
+function createTestEnv(options?: { startEmptySchema?: boolean }): Env {
   const bindings = createLocalCloudflareBindings({
-    siteUrl: 'https://ytseogep.workers.dev',
-    seed: true,
+    siteUrl: 'https://ytgeo.duyvo.win',
+    seed: !options?.startEmptySchema,
+    startEmptySchema: options?.startEmptySchema,
   });
   return {
     DB: bindings.DB,
@@ -20,7 +25,7 @@ function createTestEnv(): Env {
     ADMIN_TOKEN: 'super-secret-admin-token',
     ALLOWED_ADMIN_EMAIL: 'quocduy240@gmail.com',
     ENVIRONMENT: 'production',
-    PUBLIC_SITE_URL: 'https://ytseogep.workers.dev',
+    PUBLIC_SITE_URL: 'https://ytgeo.duyvo.win',
   };
 }
 
@@ -28,7 +33,7 @@ test('Strategy Pattern Export Engine produces valid outputs across all 7 formats
   const env = createTestEnv();
   const useCase = new RunExportUseCase({
     videoRepo: new D1VideoRepository(env.DB),
-    siteUrl: 'https://ytseogep.workers.dev',
+    siteUrl: 'https://ytgeo.duyvo.win',
   });
 
   const sql = await useCase.execute({ format: 'd1_sql' });
@@ -44,6 +49,7 @@ test('Strategy Pattern Export Engine produces valid outputs across all 7 formats
 
   const llms = await useCase.execute({ format: 'geo_llms_txt', includeFullContent: true });
   assert.match(llms.content, /# YT-SEO & GEO Knowledge Engine/);
+  assert.match(llms.content, /https:\/\/ytgeo\.duyvo\.win/);
   assert.match(llms.content, /FAQ:/);
 
   const jsonl = await useCase.execute({ format: 'ai_jsonl' });
@@ -64,12 +70,49 @@ test('Strategy Pattern Export Engine produces valid outputs across all 7 formats
   assert.equal((JSON.parse(json.content) as unknown[]).length, 4);
 });
 
+test('Worker auto-bootstraps empty Cloudflare D1 schema without D1_ERROR no such table: videos', async () => {
+  const app = createWorkerApp();
+  const env = createTestEnv({ startEmptySchema: true });
+
+  const [videosRes, channelsRes, jobsRes, llmsRes] = await Promise.all([
+    app.fetch(new Request('https://ytgeo.duyvo.win/api/videos'), env),
+    app.fetch(new Request('https://ytgeo.duyvo.win/api/channels'), env),
+    app.fetch(new Request('https://ytgeo.duyvo.win/api/jobs'), env),
+    app.fetch(new Request('https://ytgeo.duyvo.win/llms.txt'), env),
+  ]);
+
+  assert.equal(videosRes.status, 200);
+  assert.equal(channelsRes.status, 200);
+  assert.equal(jobsRes.status, 200);
+  assert.equal(llmsRes.status, 200);
+
+  const videosBody = (await videosRes.json()) as { ok: boolean; data: unknown[] };
+  assert.equal(videosBody.ok, true);
+  assert.deepEqual(videosBody.data, []);
+
+  const createRes = await app.fetch(
+    new Request('https://ytgeo.duyvo.win/api/videos', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer super-secret-admin-token',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        title: 'Video đầu tiên trên ytgeo.duyvo.win',
+        youtubeUrl: 'https://www.youtube.com/watch?v=firstVid123',
+      }),
+    }),
+    env,
+  );
+  assert.equal(createRes.status, 201);
+});
+
 test('Worker HTTP API enforces Bearer ADMIN_TOKEN, FTS5 search, GEO endpoints, CRUD, and R2 upload', async () => {
   const app = createWorkerApp();
   const env = createTestEnv();
 
   const searchRes = await app.fetch(
-    new Request('https://ytseogep.workers.dev/api/videos?q=thien+dinh'),
+    new Request('https://ytgeo.duyvo.win/api/videos?q=thien+dinh'),
     env,
   );
   assert.equal(searchRes.status, 200);
@@ -81,19 +124,23 @@ test('Worker HTTP API enforces Bearer ADMIN_TOKEN, FTS5 search, GEO endpoints, C
   assert.equal(searchBody.data.length, 1);
   assert.match(searchBody.data[0].slug, /thien-dinh/);
 
-  const llmsRes = await app.fetch(new Request('https://ytseogep.workers.dev/llms.txt'), env);
+  const llmsRes = await app.fetch(new Request('https://ytgeo.duyvo.win/llms.txt'), env);
   assert.equal(llmsRes.status, 200);
-  assert.match(await llmsRes.text(), /Indexed Knowledge Entries/);
+  const llmsText = await llmsRes.text();
+  assert.match(llmsText, /Indexed Knowledge Entries/);
+  assert.match(llmsText, /https:\/\/ytgeo\.duyvo\.win/);
 
   const sitemapRes = await app.fetch(
-    new Request('https://ytseogep.workers.dev/sitemap.xml'),
+    new Request('https://ytgeo.duyvo.win/sitemap.xml'),
     env,
   );
   assert.equal(sitemapRes.status, 200);
-  assert.match(await sitemapRes.text(), /<video:video>/);
+  const sitemapXml = await sitemapRes.text();
+  assert.match(sitemapXml, /<video:video>/);
+  assert.match(sitemapXml, /https:\/\/ytgeo\.duyvo\.win/);
 
   const unauthCreate = await app.fetch(
-    new Request('https://ytseogep.workers.dev/api/videos', {
+    new Request('https://ytgeo.duyvo.win/api/videos', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -111,7 +158,7 @@ test('Worker HTTP API enforces Bearer ADMIN_TOKEN, FTS5 search, GEO endpoints, C
   };
 
   const verifyRes = await app.fetch(
-    new Request('https://ytseogep.workers.dev/api/auth/verify', {
+    new Request('https://ytgeo.duyvo.win/api/auth/verify', {
       method: 'POST',
       headers: { Authorization: 'Bearer super-secret-admin-token' },
     }),
@@ -120,7 +167,7 @@ test('Worker HTTP API enforces Bearer ADMIN_TOKEN, FTS5 search, GEO endpoints, C
   assert.equal(verifyRes.status, 200);
 
   const createRes = await app.fetch(
-    new Request('https://ytseogep.workers.dev/api/videos', {
+    new Request('https://ytgeo.duyvo.win/api/videos', {
       method: 'POST',
       headers: authHeaders,
       body: JSON.stringify({
@@ -140,7 +187,7 @@ test('Worker HTTP API enforces Bearer ADMIN_TOKEN, FTS5 search, GEO endpoints, C
   const form = new FormData();
   form.append('file', new File(['hello-r2-content'], 'cover.txt', { type: 'text/plain' }));
   const uploadRes = await app.fetch(
-    new Request('https://ytseogep.workers.dev/api/upload', {
+    new Request('https://ytgeo.duyvo.win/api/upload', {
       method: 'POST',
       headers: { Authorization: 'Bearer super-secret-admin-token' },
       body: form,
@@ -151,14 +198,14 @@ test('Worker HTTP API enforces Bearer ADMIN_TOKEN, FTS5 search, GEO endpoints, C
   const uploaded = (await uploadRes.json()) as { data: { url: string } };
 
   const fileRes = await app.fetch(
-    new Request(`https://ytseogep.workers.dev${uploaded.data.url}`),
+    new Request(`https://ytgeo.duyvo.win${uploaded.data.url}`),
     env,
   );
   assert.equal(fileRes.status, 200);
   assert.equal(await fileRes.text(), 'hello-r2-content');
 
   const deleteRes = await app.fetch(
-    new Request(`https://ytseogep.workers.dev/api/videos/${created.data.id}`, {
+    new Request(`https://ytgeo.duyvo.win/api/videos/${created.data.id}`, {
       method: 'DELETE',
       headers: { Authorization: 'Bearer super-secret-admin-token' },
     }),
@@ -167,10 +214,15 @@ test('Worker HTTP API enforces Bearer ADMIN_TOKEN, FTS5 search, GEO endpoints, C
   assert.equal(deleteRes.status, 200);
 });
 
-test('Worker runtime code contains zero Node.js built-in imports and schema.sql is pure D1 SQL', () => {
+test('Worker runtime code contains zero Node.js built-in imports and all D1 SQL is comment/CTE-free', () => {
   const schemaSql = fs.readFileSync(path.resolve(process.cwd(), 'schema.sql'), 'utf8');
   assert.equal(schemaSql.includes('--'), false);
   assert.equal(/\bWITH\b/i.test(schemaSql), false);
+
+  for (const stmt of [...D1_CORE_DDL_STATEMENTS, ...D1_FTS_DDL_STATEMENTS]) {
+    assert.equal(stmt.includes('--'), false);
+    assert.equal(/\bWITH\b/i.test(stmt), false);
+  }
 
   const workerFiles = [
     'src/worker.ts',
@@ -178,6 +230,7 @@ test('Worker runtime code contains zero Node.js built-in imports and schema.sql 
     'src/worker/routes/admin.routes.ts',
     'src/core/types.ts',
     'src/core/config.ts',
+    'src/core/d1-schema.ts',
     'src/core/auth.middleware.ts',
   ];
   for (const relPath of workerFiles) {

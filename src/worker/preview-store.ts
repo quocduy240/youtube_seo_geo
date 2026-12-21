@@ -262,6 +262,7 @@ function createSeedVideos(siteUrl: string): StoredVideoRow[] {
 export function createLocalCloudflareBindings(options?: {
   siteUrl?: string;
   seed?: boolean;
+  startEmptySchema?: boolean;
 }): {
   DB: D1Database;
   KV: KVNamespace;
@@ -273,8 +274,19 @@ export function createLocalCloudflareBindings(options?: {
   const jobs = new Map<string, StoredJobRow>();
   const kvStore = new Map<string, string>();
   const r2Store = new Map<string, { data: Uint8Array; contentType: string; etag: string }>();
+  const existingTables = new Set<string>(
+    options?.startEmptySchema
+      ? []
+      : ['channels', 'ingest_jobs', 'videos', 'videos_fts'],
+  );
 
-  if (options?.seed !== false) {
+  const assertTableExists = (tableName: string) => {
+    if (!existingTables.has(tableName)) {
+      throw new Error(`D1_ERROR: no such table: ${tableName}: SQLITE_ERROR`);
+    }
+  };
+
+  if (options?.seed !== false && !options?.startEmptySchema) {
     const now = '2026-12-18T02:00:00Z';
     channels.set('UC_YTSEOGEP_DEMO_00001', {
       id: 'UC_YTSEOGEP_DEMO_00001',
@@ -318,6 +330,7 @@ export function createLocalCloudflareBindings(options?: {
     let paramIndex = 0;
 
     if (sql.includes('videos_fts MATCH ?')) {
+      assertTableExists('videos_fts');
       const rawMatch = String(params[paramIndex++] ?? '');
       const tokens = rawMatch
         .replace(/["*]/g, ' ')
@@ -376,23 +389,32 @@ export function createLocalCloudflareBindings(options?: {
     prepare(sql: string) {
       const executeStatement = (params: unknown[]) => ({
         async first<T = Record<string, unknown>>(): Promise<T | null> {
+          if (sql.includes('FROM sqlite_master')) {
+            const count = params.filter((name) => existingTables.has(String(name))).length;
+            return { total: count } as unknown as T;
+          }
           if (sql.includes('SELECT COUNT(*) AS total')) {
+            assertTableExists('videos');
             const matched = filterVideos(sql, params);
             return { total: matched.length } as unknown as T;
           }
           if (sql.includes('FROM videos WHERE id = ?')) {
+            assertTableExists('videos');
             return (videos.get(String(params[0])) ?? null) as unknown as T | null;
           }
           if (sql.includes('FROM videos WHERE slug = ?')) {
+            assertTableExists('videos');
             const slug = String(params[0]);
             const found =
               Array.from(videos.values()).find((v) => v.slug === slug) ?? null;
             return found as unknown as T | null;
           }
           if (sql.includes('FROM ingest_jobs WHERE id = ?')) {
+            assertTableExists('ingest_jobs');
             return (jobs.get(String(params[0])) ?? null) as unknown as T | null;
           }
           if (sql.includes('FROM channels WHERE id = ?')) {
+            assertTableExists('channels');
             return (channels.get(String(params[0])) ?? null) as unknown as T | null;
           }
           return null;
@@ -400,6 +422,7 @@ export function createLocalCloudflareBindings(options?: {
 
         async all<T = Record<string, unknown>>(): Promise<{ results: T[] }> {
           if (sql.includes('FROM videos')) {
+            assertTableExists('videos');
             const hasOffset = sql.includes('LIMIT ? OFFSET ?');
             const filterParams = hasOffset
               ? params.slice(0, -2)
@@ -419,6 +442,7 @@ export function createLocalCloudflareBindings(options?: {
             return { results: matched as unknown as T[] };
           }
           if (sql.includes('FROM channels')) {
+            assertTableExists('channels');
             let list = Array.from(channels.values());
             if (sql.includes('auto_sync = 1')) {
               list = list.filter((c) => c.auto_sync === 1);
@@ -426,6 +450,7 @@ export function createLocalCloudflareBindings(options?: {
             return { results: list as unknown as T[] };
           }
           if (sql.includes('FROM ingest_jobs')) {
+            assertTableExists('ingest_jobs');
             const limit = Number(params[0] ?? 20);
             const list = Array.from(jobs.values())
               .sort((a, b) => b.created_at.localeCompare(a.created_at))
@@ -436,7 +461,19 @@ export function createLocalCloudflareBindings(options?: {
         },
 
         async run() {
+          const trimmedSql = sql.trim();
+          const createTableMatch = trimmedSql.match(
+            /^CREATE\s+(?:VIRTUAL\s+)?TABLE\s+IF\s+NOT\s+EXISTS\s+([a-zA-Z0-9_]+)/i,
+          );
+          if (createTableMatch) {
+            existingTables.add(createTableMatch[1]);
+            return { success: true, meta: { changes: 0 } };
+          }
+          if (/^CREATE\s+(?:INDEX|TRIGGER)\s+IF\s+NOT\s+EXISTS/i.test(trimmedSql)) {
+            return { success: true, meta: { changes: 0 } };
+          }
           if (sql.startsWith('INSERT INTO videos')) {
+            assertTableExists('videos');
             const row: StoredVideoRow = {
               id: String(params[0]),
               channel_id: (params[1] as string | null) ?? null,

@@ -1,8 +1,10 @@
 import { Hono } from 'hono';
 import {
+  DEFAULT_PUBLIC_SITE_URL,
   resolveKvBinding,
   resolveR2Binding,
 } from './core/config';
+import { ensureD1Schema, isMissingTableError } from './core/d1-schema';
 import { normalizeError } from './core/errors';
 import { createLogger } from './core/logger';
 import type {
@@ -39,13 +41,34 @@ export function createWorkerApp(
   const app = new Hono<WorkerBindings>();
   const logger = createLogger('worker.http');
 
+  let schemaReady = false;
+  let schemaInitPromise: Promise<void> | null = null;
+
+  const ensureAppSchema = async (db: Env['DB'] | undefined): Promise<void> => {
+    if (!db || schemaReady) {
+      return;
+    }
+    if (!schemaInitPromise) {
+      schemaInitPromise = ensureD1Schema(db)
+        .then(() => {
+          schemaReady = true;
+        })
+        .finally(() => {
+          schemaInitPromise = null;
+        });
+    }
+    await schemaInitPromise;
+  };
+
   app.use('*', async (c, next) => {
     const requestId = crypto.randomUUID();
     c.set('requestId', requestId);
     c.header('X-Request-Id', requestId);
 
     const origin = c.req.header('Origin');
-    const configuredOrigin = c.env.PUBLIC_SITE_URL?.trim().replace(/\/+$/, '');
+    const configuredOrigin = (c.env.PUBLIC_SITE_URL ?? DEFAULT_PUBLIC_SITE_URL)
+      .trim()
+      .replace(/\/+$/, '');
     const requestOrigin = new URL(c.req.url).origin;
     if (origin && (origin === requestOrigin || (configuredOrigin && origin === configuredOrigin))) {
       c.header('Access-Control-Allow-Origin', origin);
@@ -58,10 +81,23 @@ export function createWorkerApp(
       return c.body(null, 204);
     }
 
+    const path = c.req.path;
+    const requiresDatabase =
+      path !== '/api/health' &&
+      !path.startsWith('/api/auth/') &&
+      path !== '/api/export/formats' &&
+      !path.startsWith('/api/files/');
+    if (requiresDatabase && c.env.DB) {
+      await ensureAppSchema(c.env.DB);
+    }
+
     await next();
   });
 
   app.onError((err, c) => {
+    if (isMissingTableError(err)) {
+      schemaReady = false;
+    }
     const normalized = normalizeError(err);
     const requestId = c.get('requestId');
     if (normalized.statusCode >= 500) {
@@ -134,6 +170,8 @@ export default {
       return;
     }
 
+    await ensureD1Schema(env.DB);
+
     const channelRepo = new D1ChannelRepository(env.DB);
     const channels = await channelRepo.listAutoSyncEnabled();
     if (channels.length === 0) {
@@ -147,7 +185,7 @@ export default {
       channelRepo,
       videoRepo: new D1VideoRepository(env.DB),
       cache: new KVVideoCache(kv),
-      siteUrl: env.PUBLIC_SITE_URL ?? 'https://ytseogep.workers.dev',
+      siteUrl: env.PUBLIC_SITE_URL ?? DEFAULT_PUBLIC_SITE_URL,
     });
 
     ctx.waitUntil(
@@ -172,6 +210,8 @@ export default {
       return;
     }
 
+    await ensureD1Schema(env.DB);
+
     const jobRepo = new D1IngestJobRepository(env.DB);
     const cache = new KVVideoCache(kv);
     const useCase = new IngestYouTubeUseCase({
@@ -181,7 +221,7 @@ export default {
       channelRepo: new D1ChannelRepository(env.DB),
       videoRepo: new D1VideoRepository(env.DB),
       cache,
-      siteUrl: env.PUBLIC_SITE_URL ?? 'https://ytseogep.workers.dev',
+      siteUrl: env.PUBLIC_SITE_URL ?? DEFAULT_PUBLIC_SITE_URL,
     });
 
     for (const msg of batch.messages) {

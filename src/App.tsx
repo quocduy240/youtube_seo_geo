@@ -149,7 +149,7 @@ export default function App() {
         </nav>
 
         <div className="border-t border-slate-200 px-5 py-4 text-xs text-slate-500">
-          <p className="font-medium text-slate-700">Cloudflare Worker: ytseogep</p>
+          <p className="font-medium text-slate-700">ytgeo.duyvo.win</p>
           <p className="mt-0.5 truncate">
             {authStatus?.adminEmail ?? 'quocduy240@gmail.com'}
           </p>

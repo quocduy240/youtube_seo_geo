@@ -53,7 +53,9 @@ export function GeoEndpointsView() {
         <div>
           <p className="text-xs font-medium text-slate-500">Cloudflare Worker</p>
           <p className="mt-1 font-mono text-sm font-semibold text-slate-900">ytseogep</p>
-          <p className="mt-0.5 text-xs text-slate-500">Entry: src/worker.ts · Static ./dist</p>
+          <p className="mt-0.5 truncate font-mono text-xs text-slate-500">
+            https://ytgeo.duyvo.win
+          </p>
         </div>
         <div>
           <p className="text-xs font-medium text-slate-500">D1 Database (DB)</p>

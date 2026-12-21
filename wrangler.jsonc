@@ -11,7 +11,7 @@
   "vars": {
     "ALLOWED_ADMIN_EMAIL": "quocduy240@gmail.com",
     "ENVIRONMENT": "production",
-    "PUBLIC_SITE_URL": "https://ytseogep.workers.dev",
+    "PUBLIC_SITE_URL": "https://ytgeo.duyvo.win",
     "GEMINI_MODEL": "gemini-helium",
     "AI_DAILY_LIMIT": "200",
     "AI_HOURLY_LIMIT": "30"

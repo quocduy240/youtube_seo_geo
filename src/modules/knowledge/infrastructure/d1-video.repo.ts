@@ -258,14 +258,75 @@ export class D1VideoRepository implements VideoRepository {
       ? ' ORDER BY bm25(videos_fts) ASC, COALESCE(v.published_at, v.created_at) DESC'
       : ' ORDER BY COALESCE(v.published_at, v.created_at) DESC';
 
+    try {
+      const countRow = await this.db
+        .prepare(`SELECT COUNT(*) AS total ${fromClause}${whereSql}`)
+        .bind(...params)
+        .first<{ total: number }>();
+
+      const rows = await this.db
+        .prepare(
+          `SELECT v.id, v.slug, v.title, v.seo_title, v.speaker, v.category, v.published_at, v.thumbnail_url, v.tldr_summary ${fromClause}${whereSql}${orderSql} LIMIT ? OFFSET ?`,
+        )
+        .bind(...params, limit, offset)
+        .all<VideoSummaryRow>();
+
+      return {
+        items: (rows.results ?? []).map(mapSummaryRow),
+        total: Number(countRow?.total ?? 0),
+        page,
+        limit,
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err ?? '');
+      if (!ftsQuery || !/videos_fts/i.test(message)) {
+        throw err;
+      }
+      return this.searchSummariesWithLike(filter, page, limit, offset);
+    }
+  }
+
+  private async searchSummariesWithLike(
+    filter: VideoSearchFilter,
+    page: number,
+    limit: number,
+    offset: number,
+  ): Promise<PaginatedVideoSummaries> {
+    const whereClauses: string[] = [];
+    const params: unknown[] = [];
+
+    if (filter.query?.trim()) {
+      const pattern = `%${filter.query.trim()}%`;
+      whereClauses.push(
+        '(v.title LIKE ? OR v.seo_title LIKE ? OR COALESCE(v.tldr_summary, \'\') LIKE ? OR COALESCE(v.keywords, \'\') LIKE ? OR COALESCE(v.speaker, \'\') LIKE ? OR COALESCE(v.category, \'\') LIKE ?)',
+      );
+      params.push(pattern, pattern, pattern, pattern, pattern, pattern);
+    }
+    if (filter.channelId) {
+      whereClauses.push('v.channel_id = ?');
+      params.push(filter.channelId);
+    }
+    if (filter.speaker) {
+      whereClauses.push('v.speaker = ?');
+      params.push(filter.speaker);
+    }
+    if (filter.category) {
+      whereClauses.push('v.category = ?');
+      params.push(filter.category);
+    }
+
+    const whereSql =
+      whereClauses.length > 0 ? ` WHERE ${whereClauses.join(' AND ')}` : '';
+    const orderSql = ' ORDER BY COALESCE(v.published_at, v.created_at) DESC';
+
     const countRow = await this.db
-      .prepare(`SELECT COUNT(*) AS total ${fromClause}${whereSql}`)
+      .prepare(`SELECT COUNT(*) AS total FROM videos v${whereSql}`)
       .bind(...params)
       .first<{ total: number }>();
 
     const rows = await this.db
       .prepare(
-        `SELECT v.id, v.slug, v.title, v.seo_title, v.speaker, v.category, v.published_at, v.thumbnail_url, v.tldr_summary ${fromClause}${whereSql}${orderSql} LIMIT ? OFFSET ?`,
+        `SELECT v.id, v.slug, v.title, v.seo_title, v.speaker, v.category, v.published_at, v.thumbnail_url, v.tldr_summary FROM videos v${whereSql}${orderSql} LIMIT ? OFFSET ?`,
       )
       .bind(...params, limit, offset)
       .all<VideoSummaryRow>();

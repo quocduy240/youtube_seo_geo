@@ -3,7 +3,10 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
-import { DEFAULT_ADMIN_EMAIL } from './src/core/config';
+import {
+  DEFAULT_ADMIN_EMAIL,
+  DEFAULT_PUBLIC_SITE_URL,
+} from './src/core/config';
 import type { Env } from './src/core/types';
 import { createWorkerApp } from './src/worker';
 import { createLocalCloudflareBindings } from './src/worker/preview-store';
@@ -39,8 +42,10 @@ async function verifyClaimedToken(token: string): Promise<boolean> {
 
 async function startServer() {
   const app = express();
+  const canonicalSiteUrl =
+    process.env.PUBLIC_SITE_URL?.trim() || DEFAULT_PUBLIC_SITE_URL;
   const localBindings = createLocalCloudflareBindings({
-    siteUrl: process.env.APP_URL || `http://localhost:${PORT}`,
+    siteUrl: canonicalSiteUrl,
     seed: true,
   });
 
@@ -58,7 +63,7 @@ async function startServer() {
     YOUTUBE_API_KEY: process.env.YOUTUBE_API_KEY,
     ALLOWED_ADMIN_EMAIL: process.env.ALLOWED_ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL,
     ENVIRONMENT: IS_PROD ? 'production' : 'development',
-    PUBLIC_SITE_URL: process.env.APP_URL || `http://localhost:${PORT}`,
+    PUBLIC_SITE_URL: canonicalSiteUrl,
     CF_ACCESS_TEAM_DOMAIN: process.env.CF_ACCESS_TEAM_DOMAIN,
     CF_ACCESS_AUD: process.env.CF_ACCESS_AUD,
     AI_DAILY_LIMIT: process.env.AI_DAILY_LIMIT || '200',
