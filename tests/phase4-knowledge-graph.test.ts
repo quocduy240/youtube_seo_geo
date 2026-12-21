@@ -25,28 +25,43 @@ import {
 import { createWorkerApp } from '../src/worker';
 import { createLocalCloudflareBindings } from '../src/worker/preview-store';
 
-test('YMYL guard detects and neutralizes forbidden medical claims and appends disclaimer', () => {
-  const unsafe = 'Công thức này chữa khỏi 100% và là thần dược đặc trị tận gốc mọi bệnh.';
-  assert.equal(hasForbiddenYmylClaim(unsafe), true);
+test('YMYL guard detects and neutralizes Vietnamese diacritic and NFD medical claims', () => {
+  const samples = [
+    'Công thức này chữa khỏi 100% và là thần dược đặc trị tận gốc mọi bệnh.',
+    'Món này đặc trị tiểu đường cực nhanh.',
+    'Bài thuốc chữa khỏi ung thư không cần bác sĩ.',
+    'đặc trị tận gốc'.normalize('NFD'),
+  ];
 
-  const sanitized = sanitizeYmylText(unsafe);
-  assert.equal(hasForbiddenYmylClaim(sanitized), false);
-  assert.ok(!sanitized.toLowerCase().includes('chữa khỏi 100%'));
-  assert.ok(!sanitized.toLowerCase().includes('thần dược'));
+  for (const unsafe of samples) {
+    assert.equal(hasForbiddenYmylClaim(unsafe), true, `Expected forbidden claim in: ${unsafe}`);
+    const sanitized = sanitizeYmylText(unsafe);
+    assert.equal(
+      hasForbiddenYmylClaim(sanitized),
+      false,
+      `Expected claim removed after sanitize: ${sanitized}`,
+    );
+    assert.ok(!sanitized.toLowerCase().includes('đặc trị'));
+    assert.ok(!sanitized.toLowerCase().includes('chữa khỏi ung thư'));
+    assert.ok(!sanitized.toLowerCase().includes('thần dược'));
+  }
 
-  const withDisclaimer = appendHealthDisclaimer(sanitized);
+  const withDisclaimer = appendHealthDisclaimer(sanitizeYmylText(samples[0]));
   assert.ok(withDisclaimer.includes(STANDARD_HEALTH_DISCLAIMER));
   assert.equal(slugifyVietnamese('Canh Dưỡng Sinh & Gạo Lứt'), 'canh-duong-sinh-gao-lut');
   assert.equal(stripDuplicatePrefix('Phòng Phòng 101', 'Phòng'), 'Phòng 101');
 });
 
-test('Deterministic SVG renderer renders all 4 templates and escapes XSS payloads', () => {
+test('Deterministic SVG renderer renders all 4 templates, escapes XSS, and normalizes Unicode NFC', () => {
   const templates = listSvgTemplates();
   assert.equal(templates.length, 4);
 
+  const nfdTitle = 'Cân bằng Âm Dương Thực dưỡng'.normalize('NFD');
+  const nfcTitle = 'Cân bằng Âm Dương Thực dưỡng'.normalize('NFC');
+
   for (const tpl of templates) {
     const svg = renderSvgTemplate(tpl.id, {
-      title: '<script>alert("xss")</script> & Cân bằng',
+      title: `<script>alert("xss")</script> ${nfdTitle}`,
       subtitle: 'Kiểm thử "an toàn" <img onerror=alert(1)>',
     });
     assert.ok(svg.startsWith('<svg '));
@@ -54,6 +69,7 @@ test('Deterministic SVG renderer renders all 4 templates and escapes XSS payload
     assert.ok(!svg.includes('<script>'));
     assert.ok(!svg.includes('<img '));
     assert.ok(svg.includes('&lt;script&gt;'));
+    assert.ok(svg.includes(nfcTitle.slice(0, 12)));
   }
 });
 
@@ -68,7 +84,7 @@ test('KnowledgeRepository + GEO Schema Builder + Satellite Export Strategies com
     canonicalName: 'Bột Sắn Dây',
     entityType: 'ingredient',
     aliases: ['Cát căn'],
-    summary: 'Nguyên liệu tự nhiên chữa khỏi 100% cảm nóng hỗ trợ giải nhiệt cơ thể.',
+    summary: 'Nguyên liệu tự nhiên đặc trị tận gốc cảm nóng hỗ trợ giải nhiệt cơ thể.',
   });
   assert.equal(entity.slug, 'bot-san-day');
   assert.equal(hasForbiddenYmylClaim(entity.summary), false);
@@ -104,9 +120,14 @@ test('KnowledgeRepository + GEO Schema Builder + Satellite Export Strategies com
     atoms,
     brief: briefs[0] ?? null,
   });
-  const graph = schema['@graph'] as Array<{ '@type': string }>;
+  const graph = schema['@graph'] as Array<{ '@type': string | string[] }>;
   assert.ok(graph.some((node) => node['@type'] === 'FAQPage'));
   assert.ok(graph.some((node) => node['@type'] === 'DefinedTerm'));
+  assert.ok(
+    graph.some(
+      (node) => Array.isArray(node['@type']) && node['@type'].includes('MedicalWebPage'),
+    ),
+  );
 
   const llmsSection = buildKnowledgeGraphLlmsSection({
     siteUrl: 'https://ytgeo.duyvo.win',
@@ -152,7 +173,7 @@ test('KnowledgeRepository + GEO Schema Builder + Satellite Export Strategies com
   assert.ok(mdArtifact.content.includes(STANDARD_HEALTH_DISCLAIMER));
 });
 
-test('HTTP Knowledge Graph, SVG Renderer, and Admin Satellite Export routes enforce auth and serve valid outputs', async () => {
+test('HTTP Knowledge Graph, SVG ETag/304, GEO VideoObject Schema, and hardened Admin Auth block spoofed headers', async () => {
   const bindings = createLocalCloudflareBindings({
     siteUrl: 'https://ytgeo.duyvo.win',
     seed: true,
@@ -161,6 +182,7 @@ test('HTTP Knowledge Graph, SVG Renderer, and Admin Satellite Export routes enfo
     DB: bindings.DB,
     KV: bindings.KV,
     R2: bindings.R2,
+    ENVIRONMENT: 'production',
     ADMIN_TOKEN: 'super-secret-admin-token-2026',
     ADMIN_EMAIL: DEFAULT_ADMIN_EMAIL,
     ALLOWED_ADMIN_EMAIL: DEFAULT_ADMIN_EMAIL,
@@ -174,6 +196,25 @@ test('HTTP Knowledge Graph, SVG Renderer, and Admin Satellite Export routes enfo
   assert.equal(entJson.ok, true);
   assert.ok(entJson.data.length >= 3);
 
+  const schemaRes = await app.fetch(
+    new Request('https://ytgeo.duyvo.win/api/v1/knowledge/schema'),
+    env,
+  );
+  assert.equal(schemaRes.status, 200);
+  const schemaJson = (await schemaRes.json()) as {
+    ok: boolean;
+    data: { '@graph': Array<{ '@type': string | string[] }> };
+  };
+  assert.equal(schemaJson.ok, true);
+  assert.ok(schemaJson.data['@graph'].some((n) => n['@type'] === 'VideoObject'));
+  assert.ok(schemaJson.data['@graph'].some((n) => n['@type'] === 'FAQPage'));
+  assert.ok(schemaJson.data['@graph'].some((n) => n['@type'] === 'DefinedTerm'));
+  assert.ok(
+    schemaJson.data['@graph'].some(
+      (n) => Array.isArray(n['@type']) && n['@type'].includes('MedicalWebPage'),
+    ),
+  );
+
   const svgRes = await app.fetch(
     new Request('https://ytgeo.duyvo.win/api/v1/svg/yin_yang_balance?title=Can+Bang'),
     env,
@@ -181,18 +222,44 @@ test('HTTP Knowledge Graph, SVG Renderer, and Admin Satellite Export routes enfo
   assert.equal(svgRes.status, 200);
   assert.ok(svgRes.headers.get('Content-Type')?.includes('image/svg+xml'));
   assert.equal(svgRes.headers.get('X-Content-Type-Options'), 'nosniff');
+  const etag = svgRes.headers.get('ETag');
+  assert.ok(etag && etag.startsWith('W/"'));
   const svgText = await svgRes.text();
   assert.ok(svgText.includes('<svg'));
 
-  const unauthRes = await app.fetch(
-    new Request('https://ytgeo.duyvo.win/api/v1/entities', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ canonicalName: 'Test', summary: 'Blocked' }),
+  const svg304Res = await app.fetch(
+    new Request('https://ytgeo.duyvo.win/api/v1/svg/yin_yang_balance?title=Can+Bang', {
+      headers: { 'If-None-Match': etag },
     }),
     env,
   );
-  assert.equal(unauthRes.status, 401);
+  assert.equal(svg304Res.status, 304);
+
+  const spoofedRes = await app.fetch(
+    new Request('https://ytgeo.duyvo.win/api/v1/entities', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'cf-access-authenticated-user-email': DEFAULT_ADMIN_EMAIL,
+      },
+      body: JSON.stringify({ canonicalName: 'Spoofed', summary: 'Must fail' }),
+    }),
+    env,
+  );
+  assert.equal(spoofedRes.status, 401);
+
+  const spoofedExportRes = await app.fetch(
+    new Request('https://ytgeo.duyvo.win/api/v1/export/satellite', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'cf-access-authenticated-user-email': DEFAULT_ADMIN_EMAIL,
+      },
+      body: JSON.stringify({ format: 'sql_d1' }),
+    }),
+    env,
+  );
+  assert.equal(spoofedExportRes.status, 401);
 
   const authCreateRes = await app.fetch(
     new Request('https://ytgeo.duyvo.win/api/v1/entities', {

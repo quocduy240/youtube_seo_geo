@@ -74,10 +74,12 @@ const SVG_TEMPLATES: SvgTemplateMetadata[] = [
 ];
 
 /**
- * Strictly escapes XML special characters to prevent XSS injection inside SVG payloads.
+ * Normalizes to Unicode NFC and strictly escapes XML special characters
+ * to prevent XSS injection and broken Vietnamese diacritics inside SVG payloads.
  */
 export function escapeXml(value: string): string {
   return value
+    .normalize('NFC')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -86,7 +88,7 @@ export function escapeXml(value: string): string {
 }
 
 function truncateText(value: string, maxLen: number): string {
-  const cleaned = value.replace(/\s+/g, ' ').trim();
+  const cleaned = value.normalize('NFC').replace(/\s+/g, ' ').trim();
   if (cleaned.length <= maxLen) {
     return cleaned;
   }

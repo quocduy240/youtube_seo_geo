@@ -6,14 +6,15 @@ import { sanitizeYmylText } from '../domain/ymylGuard';
 export interface GeoGraphInput {
   siteUrl?: string;
   video?: VideoRecord | null;
+  videos?: VideoRecord[];
   atoms: KnowledgeAtom[];
   entities: EntityRecord[];
   brief?: SatelliteBriefRecord | null;
 }
 
 /**
- * Builds a Schema.org JSON-LD `@graph` combining Article, VideoObject, FAQPage,
- * and DefinedTerm entities for rich Google Search & Generative Engine Optimization (GEO).
+ * Builds a Schema.org JSON-LD `@graph` combining Article + MedicalWebPage, VideoObject,
+ * FAQPage, and DefinedTerm entities for rich Google Search & Generative Engine Optimization (GEO).
  */
 export function buildGeoSchemaGraph(input: GeoGraphInput): Record<string, unknown> {
   const baseUrl = (input.siteUrl ?? DEFAULT_PUBLIC_SITE_URL).replace(/\/+$/, '');
@@ -21,7 +22,7 @@ export function buildGeoSchemaGraph(input: GeoGraphInput): Record<string, unknow
 
   if (input.brief) {
     graph.push({
-      '@type': 'Article',
+      '@type': ['Article', 'MedicalWebPage'],
       '@id': `${baseUrl}/brief/${input.brief.slug}#article`,
       headline: sanitizeYmylText(input.brief.title),
       description: sanitizeYmylText(input.brief.blufSummary),
@@ -33,19 +34,27 @@ export function buildGeoSchemaGraph(input: GeoGraphInput): Record<string, unknow
     });
   }
 
+  const videoMap = new Map<string, VideoRecord>();
   if (input.video) {
+    videoMap.set(input.video.id, input.video);
+  }
+  for (const v of input.videos ?? []) {
+    videoMap.set(v.id, v);
+  }
+
+  for (const video of Array.from(videoMap.values()).slice(0, 20)) {
     graph.push({
       '@type': 'VideoObject',
-      '@id': `${baseUrl}/video/${input.video.slug}#video`,
-      name: sanitizeYmylText(input.video.seoTitle || input.video.title),
+      '@id': `${baseUrl}/video/${video.slug}#video`,
+      name: sanitizeYmylText(video.seoTitle || video.title),
       description: sanitizeYmylText(
-        input.video.metaDescription || input.video.tldrSummary || input.video.title,
+        video.metaDescription || video.tldrSummary || video.title,
       ),
-      thumbnailUrl: input.video.thumbnailUrl ? [input.video.thumbnailUrl] : undefined,
-      uploadDate: input.video.publishedAt ?? input.video.createdAt,
-      duration: input.video.durationIso ?? undefined,
-      embedUrl: input.video.embedUrl,
-      contentUrl: input.video.youtubeUrl,
+      thumbnailUrl: video.thumbnailUrl ? [video.thumbnailUrl] : undefined,
+      uploadDate: video.publishedAt ?? video.createdAt,
+      duration: video.durationIso ?? undefined,
+      embedUrl: video.embedUrl,
+      contentUrl: video.youtubeUrl,
       inLanguage: 'vi-VN',
     });
   }

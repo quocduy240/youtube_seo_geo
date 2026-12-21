@@ -305,9 +305,7 @@ export async function resolveAuthenticatedAdmin(
   }
 
   if (environment === 'development') {
-    const devEmail =
-      request.headers.get('x-dev-admin-email')?.trim() ||
-      request.headers.get('cf-access-authenticated-user-email')?.trim();
+    const devEmail = request.headers.get('x-dev-admin-email')?.trim();
 
     if (!devEmail) {
       throw new UnauthorizedError(

@@ -1,4 +1,5 @@
-import { Hono, type Context, type MiddlewareHandler } from 'hono';
+import { Hono, type Context } from 'hono';
+import { requireAdminAuth } from '../../core/auth.middleware';
 import {
   DEFAULT_AI_DAILY_LIMIT,
   DEFAULT_PUBLIC_SITE_URL,
@@ -13,7 +14,6 @@ import type {
   SvgTemplateId,
 } from '../../core/geoTypes';
 import type { WorkerBindings, WorkerExecutionContext } from '../../core/types';
-import { requireAdmin } from '../../middleware/adminAuth';
 import {
   KnowledgeExportRegistry,
   type KnowledgeExportFormat,
@@ -25,6 +25,7 @@ import {
   buildGeoSchemaGraph,
   buildKnowledgeGraphLlmsSection,
 } from '../../modules/knowledge/application/geoSchemaBuilder';
+import { D1VideoRepository } from '../../modules/knowledge/infrastructure/d1-video.repo';
 import { GeminiAtomExtractor } from '../../modules/knowledge/infrastructure/geminiAtomExtractor';
 import { KnowledgeRepository } from '../../modules/knowledge/infrastructure/knowledgeRepository';
 import { KVVideoCache } from '../../modules/knowledge/infrastructure/kv-video.cache';
@@ -70,17 +71,9 @@ export function registerKnowledgeGraphRoutes(
 ): void {
   const satelliteExports = createKnowledgeExportRegistry();
 
-  const adminGuard: MiddlewareHandler<WorkerBindings> = async (c, next) => {
-    if (options?.customTokenVerifier) {
-      const authHeader = c.req.header('authorization')?.trim() ?? '';
-      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-      if (token && (await options.customTokenVerifier(token))) {
-        await next();
-        return;
-      }
-    }
-    return requireAdmin(c, next);
-  };
+  const adminGuard = requireAdminAuth({
+    customTokenVerifier: options?.customTokenVerifier,
+  });
 
   app.get('/api/v1/entities', async (c) => {
     const edgeHit = await matchEdgeCache(c.req.raw);
@@ -141,14 +134,17 @@ export function registerKnowledgeGraphRoutes(
     if (edgeHit) return edgeHit;
 
     const repo = new KnowledgeRepository(c.env.DB);
-    const [entities, atoms, briefs] = await Promise.all([
+    const videoRepo = new D1VideoRepository(c.env.DB);
+    const [entities, atoms, briefs, videos] = await Promise.all([
       repo.listEntities({ limit: 50 }),
       repo.listAtoms({ limit: 50 }),
       repo.listSatelliteBriefs(10),
+      videoRepo.listAllForGeo(20),
     ]);
     const siteUrl = resolveSiteUrl(c.env.PUBLIC_SITE_URL, c.req.url);
     const graph = buildGeoSchemaGraph({
       siteUrl,
+      videos,
       entities,
       atoms,
       brief: briefs[0] ?? null,
@@ -198,6 +194,9 @@ export function registerKnowledgeGraphRoutes(
   });
 
   app.get('/api/v1/svg/:templateId', async (c) => {
+    const edgeHit = await matchEdgeCache(c.req.raw);
+    if (edgeHit) return edgeHit;
+
     const templateId = (c.req.param('templateId') ?? '').trim();
     if (!isValidSvgTemplateId(templateId)) {
       throw new ValidationError(
@@ -221,13 +220,19 @@ export function registerKnowledgeGraphRoutes(
       items: items && items.length > 0 ? items : undefined,
     });
 
-    return new Response(svg, {
-      status: 200,
-      headers: {
-        'Content-Type': 'image/svg+xml; charset=utf-8',
-        'Cache-Control': 'public, max-age=3600, s-maxage=86400',
+    return createEdgeCachedResponse({
+      request: c.req.raw,
+      body: svg,
+      contentType: 'image/svg+xml; charset=utf-8',
+      cacheOptions: {
+        browserTtlSeconds: 3600,
+        edgeTtlSeconds: 86400,
+        staleWhileRevalidateSeconds: 86400,
+      },
+      extraHeaders: {
         'X-Content-Type-Options': 'nosniff',
       },
+      ctx: getSafeCtx(c),
     });
   });
 

@@ -1,24 +1,17 @@
 import type { Context, Next } from 'hono';
+import { resolveAuthenticatedAdmin } from '../core/auth.middleware';
 import { DEFAULT_ADMIN_EMAIL } from '../core/config';
 import type { Env, WorkerBindings } from '../core/types';
 
 /**
- * Constant-time string comparison preventing timing side-channel leaks.
- */
-function timingSafeMatch(candidate: string, expected: string): boolean {
-  if (candidate.length !== expected.length || candidate.length === 0) {
-    return false;
-  }
-  let mismatch = 0;
-  for (let i = 0; i < candidate.length; i += 1) {
-    mismatch |= candidate.charCodeAt(i) ^ expected.charCodeAt(i);
-  }
-  return mismatch === 0;
-}
-
-/**
  * Strict single-administrator middleware locking protected routes exclusively
- * to `quocduy240@gmail.com` via Cloudflare Access header or constant-time Bearer token.
+ * to `quocduy240@gmail.com`.
+ *
+ * Delegates to `resolveAuthenticatedAdmin`, which enforces:
+ * - Constant-time `Authorization: Bearer <ADMIN_TOKEN>` verification, OR
+ * - Cryptographically verified Cloudflare Access RS256 JWT (`Cf-Access-Jwt-Assertion`).
+ *
+ * Never trusts an unverified `cf-access-authenticated-user-email` header in production.
  */
 export async function requireAdmin(
   c: Context<WorkerBindings> | Context<{ Bindings: Env }>,
@@ -32,29 +25,48 @@ export async function requireAdmin(
     .trim()
     .toLowerCase();
 
-  const cfEmail = c.req
-    .header('cf-access-authenticated-user-email')
-    ?.trim()
-    .toLowerCase();
-  const adminEmailHeader = c.req.header('x-admin-email')?.trim().toLowerCase();
-  const authHeader = c.req.header('authorization')?.trim() ?? '';
-  const bearerToken = authHeader.startsWith('Bearer ')
-    ? authHeader.slice(7).trim()
-    : '';
+  try {
+    const admin = await resolveAuthenticatedAdmin(c.req.raw, {
+      ...c.env,
+      ALLOWED_ADMIN_EMAIL: allowedEmail,
+    });
 
-  const bearerValid = Boolean(
-    c.env.ADMIN_TOKEN && timingSafeMatch(bearerToken, c.env.ADMIN_TOKEN.trim()),
-  );
+    const headerEmail = c.req.header('x-admin-email')?.trim().toLowerCase();
+    if (headerEmail && headerEmail !== allowedEmail) {
+      return c.json(
+        {
+          ok: false,
+          error: {
+            code: 'FORBIDDEN',
+            message: `Access is locked exclusively to ${allowedEmail}.`,
+          },
+        },
+        403,
+      );
+    }
 
-  const isCfAccessAllowed = Boolean(cfEmail && cfEmail === allowedEmail);
-  const isBearerAllowed = Boolean(
-    bearerValid && (!adminEmailHeader || adminEmailHeader === allowedEmail),
-  );
+    if ('set' in c && typeof c.set === 'function') {
+      (c as Context<WorkerBindings>).set('admin', admin);
+    }
 
-  if (isCfAccessAllowed || isBearerAllowed) {
     await next();
     return;
+  } catch (error) {
+    const status =
+      typeof (error as { statusCode?: number })?.statusCode === 'number'
+        ? (error as { statusCode: number }).statusCode
+        : 401;
+    const message =
+      error instanceof Error ? error.message : 'Unauthorized: Admin access only';
+    return c.json(
+      {
+        ok: false,
+        error: {
+          code: status === 403 ? 'FORBIDDEN' : 'UNAUTHORIZED',
+          message,
+        },
+      },
+      status as 401 | 403,
+    );
   }
-
-  return c.json({ ok: false, error: 'Unauthorized: Admin access only' }, 401);
 }
