@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Download,
@@ -17,12 +17,33 @@ import {
   type AuthStatusInfo,
   type ExportFormatMeta,
 } from './frontend/api';
-import { AdminAuthModal } from './frontend/components/AdminAuthModal';
-import { ExportStudioView } from './frontend/components/ExportStudioView';
-import { GeoEndpointsView } from './frontend/components/GeoEndpointsView';
-import { IngestStudioView } from './frontend/components/IngestStudioView';
 import { KnowledgeLibraryView } from './frontend/components/KnowledgeLibraryView';
-import { VideoDetailDrawer } from './frontend/components/VideoDetailDrawer';
+
+const AdminAuthModal = lazy(() =>
+  import('./frontend/components/AdminAuthModal').then((m) => ({
+    default: m.AdminAuthModal,
+  })),
+);
+const ExportStudioView = lazy(() =>
+  import('./frontend/components/ExportStudioView').then((m) => ({
+    default: m.ExportStudioView,
+  })),
+);
+const GeoEndpointsView = lazy(() =>
+  import('./frontend/components/GeoEndpointsView').then((m) => ({
+    default: m.GeoEndpointsView,
+  })),
+);
+const IngestStudioView = lazy(() =>
+  import('./frontend/components/IngestStudioView').then((m) => ({
+    default: m.IngestStudioView,
+  })),
+);
+const VideoDetailDrawer = lazy(() =>
+  import('./frontend/components/VideoDetailDrawer').then((m) => ({
+    default: m.VideoDetailDrawer,
+  })),
+);
 
 type WorkspaceTab = 'library' | 'ingest' | 'export' | 'geo';
 
@@ -36,6 +57,16 @@ const NAV_ITEMS: Array<{
   { id: 'export', label: 'Xuất dữ liệu', icon: Download },
   { id: 'geo', label: 'GEO & AI Search', icon: Globe },
 ];
+
+function ViewSkeleton() {
+  return (
+    <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
+      <div className="h-6 w-1/3 animate-pulse rounded bg-slate-100" />
+      <div className="h-4 w-2/3 animate-pulse rounded bg-slate-100" />
+      <div className="h-48 w-full animate-pulse rounded-lg bg-slate-100" />
+    </div>
+  );
+}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('library');
@@ -56,6 +87,28 @@ export default function App() {
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
   const [loadingLibrary, setLoadingLibrary] = useState(true);
   const [libraryError, setLibraryError] = useState<string | null>(null);
+  const hasBootstrappedRef = useRef(false);
+
+  const loadBootstrap = useCallback(async () => {
+    setLoadingLibrary(true);
+    setLibraryError(null);
+    try {
+      const boot = await apiClient.getBootstrap();
+      setAuthStatus(boot.authStatus);
+      setVideos(boot.videos);
+      setTotalVideos(boot.totalVideos);
+      setChannels(boot.channels);
+      setJobs(boot.jobs);
+      setExportFormats(boot.exportFormats);
+    } catch (err) {
+      setLibraryError(
+        err instanceof Error ? err.message : 'Không thể tải dữ liệu khởi tạo hệ thống',
+      );
+    } finally {
+      hasBootstrappedRef.current = true;
+      setLoadingLibrary(false);
+    }
+  }, []);
 
   const loadVideos = useCallback(async (q: string, category: string) => {
     setLoadingLibrary(true);
@@ -75,28 +128,14 @@ export default function App() {
     }
   }, []);
 
-  const loadMetadata = useCallback(async () => {
-    try {
-      const [status, chs, recentJobs, formats] = await Promise.all([
-        apiClient.getAuthStatus(),
-        apiClient.listChannels(),
-        apiClient.listJobs(),
-        apiClient.listExportFormats(),
-      ]);
-      setAuthStatus(status);
-      setChannels(chs);
-      setJobs(recentJobs);
-      setExportFormats(formats);
-    } catch {
-      // Errors surfaced per view if needed
+  useEffect(() => {
+    void loadBootstrap();
+  }, [loadBootstrap]);
+
+  useEffect(() => {
+    if (!hasBootstrappedRef.current) {
+      return;
     }
-  }, []);
-
-  useEffect(() => {
-    void loadMetadata();
-  }, [loadMetadata]);
-
-  useEffect(() => {
     const timer = setTimeout(() => {
       void loadVideos(searchQuery, selectedCategory);
     }, 180);
@@ -104,9 +143,20 @@ export default function App() {
   }, [searchQuery, selectedCategory, loadVideos]);
 
   const handleDataChanged = useCallback(() => {
-    void loadVideos(searchQuery, selectedCategory);
-    void loadMetadata();
-  }, [loadVideos, loadMetadata, searchQuery, selectedCategory]);
+    if (searchQuery.trim() || selectedCategory !== 'all') {
+      void loadVideos(searchQuery, selectedCategory);
+      void apiClient
+        .getBootstrap()
+        .then((boot) => {
+          setAuthStatus(boot.authStatus);
+          setChannels(boot.channels);
+          setJobs(boot.jobs);
+        })
+        .catch(() => undefined);
+    } else {
+      void loadBootstrap();
+    }
+  }, [loadBootstrap, loadVideos, searchQuery, selectedCategory]);
 
   const handleLogout = () => {
     clearAdminToken();
@@ -271,44 +321,60 @@ export default function App() {
           )}
 
           {activeTab === 'ingest' && (
-            <IngestStudioView
-              isAdmin={isAdmin}
-              channels={channels}
-              jobs={jobs}
-              onRequireAdmin={() => setAuthModalOpen(true)}
-              onDataUpdated={handleDataChanged}
-            />
+            <Suspense fallback={<ViewSkeleton />}>
+              <IngestStudioView
+                isAdmin={isAdmin}
+                channels={channels}
+                jobs={jobs}
+                onRequireAdmin={() => setAuthModalOpen(true)}
+                onDataUpdated={handleDataChanged}
+              />
+            </Suspense>
           )}
 
           {activeTab === 'export' && (
-            <ExportStudioView
-              isAdmin={isAdmin}
-              formats={exportFormats}
-              onRequireAdmin={() => setAuthModalOpen(true)}
-            />
+            <Suspense fallback={<ViewSkeleton />}>
+              <ExportStudioView
+                isAdmin={isAdmin}
+                formats={exportFormats}
+                onRequireAdmin={() => setAuthModalOpen(true)}
+              />
+            </Suspense>
           )}
 
-          {activeTab === 'geo' && <GeoEndpointsView />}
+          {activeTab === 'geo' && (
+            <Suspense fallback={<ViewSkeleton />}>
+              <GeoEndpointsView />
+            </Suspense>
+          )}
         </main>
       </div>
 
-      <AdminAuthModal
-        open={authModalOpen}
-        authStatus={authStatus}
-        onClose={() => setAuthModalOpen(false)}
-        onAuthenticated={(email) => {
-          setAdminEmail(email);
-          void loadMetadata();
-        }}
-      />
+      {authModalOpen && (
+        <Suspense fallback={null}>
+          <AdminAuthModal
+            open={authModalOpen}
+            authStatus={authStatus}
+            onClose={() => setAuthModalOpen(false)}
+            onAuthenticated={(email) => {
+              setAdminEmail(email);
+              void loadBootstrap();
+            }}
+          />
+        </Suspense>
+      )}
 
-      <VideoDetailDrawer
-        slug={selectedSlug}
-        isAdmin={isAdmin}
-        onClose={() => setSelectedSlug(null)}
-        onRequireAdmin={() => setAuthModalOpen(true)}
-        onChanged={handleDataChanged}
-      />
+      {selectedSlug && (
+        <Suspense fallback={null}>
+          <VideoDetailDrawer
+            slug={selectedSlug}
+            isAdmin={isAdmin}
+            onClose={() => setSelectedSlug(null)}
+            onRequireAdmin={() => setAuthModalOpen(true)}
+            onChanged={handleDataChanged}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

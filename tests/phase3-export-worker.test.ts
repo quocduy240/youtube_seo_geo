@@ -45,7 +45,7 @@ test('Strategy Pattern Export Engine produces valid outputs across all 7 formats
   const kvBulk = await useCase.execute({ format: 'kv_bulk' });
   const parsedKv = JSON.parse(kvBulk.content) as Array<{ key: string; value: string }>;
   assert.equal(parsedKv.length, 4);
-  assert.match(parsedKv[0].key, /^v1:video:seo:/);
+  assert.match(parsedKv[0].key, /^v2:video:seo:/);
 
   const llms = await useCase.execute({ format: 'geo_llms_txt', includeFullContent: true });
   assert.match(llms.content, /# YT-SEO & GEO Knowledge Engine/);
@@ -68,6 +68,94 @@ test('Strategy Pattern Export Engine produces valid outputs across all 7 formats
 
   const json = await useCase.execute({ format: 'json' });
   assert.equal((JSON.parse(json.content) as unknown[]).length, 4);
+});
+
+test('Cloudflare Edge optimizations: /api/v1/bootstrap (<50KB + 304 ETag), /video/:slug SSR, /robots.txt, security headers, and KV IP rate-limit', async () => {
+  const app = createWorkerApp();
+  const env = createTestEnv();
+
+  const bootRes = await app.fetch(
+    new Request('https://ytgeo.duyvo.win/api/v1/bootstrap'),
+    env,
+  );
+  assert.equal(bootRes.status, 200);
+  const bootEtag = bootRes.headers.get('ETag');
+  assert.ok(bootEtag && bootEtag.startsWith('W/"'));
+  assert.match(bootRes.headers.get('Cache-Control') ?? '', /s-maxage=180/);
+  assert.equal(bootRes.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.match(bootRes.headers.get('Strict-Transport-Security') ?? '', /max-age=31536000/);
+
+  const bootText = await bootRes.text();
+  assert.ok(Buffer.byteLength(bootText, 'utf8') < 50 * 1024);
+  const bootJson = JSON.parse(bootText) as {
+    ok: boolean;
+    data: { videos: Array<{ slug: string }>; totalVideos: number; siteUrl: string };
+  };
+  assert.equal(bootJson.ok, true);
+  assert.equal(bootJson.data.totalVideos, 4);
+  assert.equal(bootJson.data.siteUrl, 'https://ytgeo.duyvo.win');
+
+  const boot304 = await app.fetch(
+    new Request('https://ytgeo.duyvo.win/api/v1/bootstrap', {
+      headers: { 'If-None-Match': bootEtag },
+    }),
+    env,
+  );
+  assert.equal(boot304.status, 304);
+
+  const robotsRes = await app.fetch(new Request('https://ytgeo.duyvo.win/robots.txt'), env);
+  assert.equal(robotsRes.status, 200);
+  const robotsTxt = await robotsRes.text();
+  assert.match(robotsTxt, /GPTBot/);
+  assert.match(robotsTxt, /PerplexityBot/);
+  assert.match(robotsTxt, /Sitemap: https:\/\/ytgeo\.duyvo\.win\/sitemap\.xml/);
+
+  const slug = bootJson.data.videos[0].slug;
+  const ssrRes = await app.fetch(
+    new Request(`https://ytgeo.duyvo.win/video/${slug}`),
+    env,
+  );
+  assert.equal(ssrRes.status, 200);
+  assert.match(ssrRes.headers.get('Content-Type') ?? '', /text\/html/);
+  const ssrEtag = ssrRes.headers.get('ETag');
+  assert.ok(ssrEtag);
+  const ssrHtml = await ssrRes.text();
+  assert.match(ssrHtml, /application\/ld\+json/);
+  assert.match(ssrHtml, /VideoObject/);
+  assert.match(ssrHtml, new RegExp(`https://ytgeo\\.duyvo\\.win/video/${slug}`));
+
+  const ssr304 = await app.fetch(
+    new Request(`https://ytgeo.duyvo.win/video/${slug}`, {
+      headers: { 'If-None-Match': ssrEtag },
+    }),
+    env,
+  );
+  assert.equal(ssr304.status, 304);
+
+  for (let i = 0; i < 20; i += 1) {
+    const attempt = await app.fetch(
+      new Request('https://ytgeo.duyvo.win/api/auth/verify', {
+        method: 'POST',
+        headers: {
+          'CF-Connecting-IP': '203.0.113.55',
+          Authorization: 'Bearer wrong-token',
+        },
+      }),
+      env,
+    );
+    assert.equal(attempt.status, 401);
+  }
+  const throttled = await app.fetch(
+    new Request('https://ytgeo.duyvo.win/api/auth/verify', {
+      method: 'POST',
+      headers: {
+        'CF-Connecting-IP': '203.0.113.55',
+        Authorization: 'Bearer wrong-token',
+      },
+    }),
+    env,
+  );
+  assert.equal(throttled.status, 429);
 });
 
 test('Worker auto-bootstraps empty Cloudflare D1 schema without D1_ERROR no such table: videos', async () => {
@@ -202,7 +290,23 @@ test('Worker HTTP API enforces Bearer ADMIN_TOKEN, FTS5 search, GEO endpoints, C
     env,
   );
   assert.equal(fileRes.status, 200);
+  const fileEtag = fileRes.headers.get('ETag') ?? '';
+  assert.match(fileRes.headers.get('Cache-Control') ?? '', /immutable/);
   assert.equal(await fileRes.text(), 'hello-r2-content');
+
+  const headRes = await app.fetch(
+    new Request(`https://ytgeo.duyvo.win${uploaded.data.url}`, { method: 'HEAD' }),
+    env,
+  );
+  assert.equal(headRes.status, 200);
+
+  const file304 = await app.fetch(
+    new Request(`https://ytgeo.duyvo.win${uploaded.data.url}`, {
+      headers: { 'If-None-Match': fileEtag },
+    }),
+    env,
+  );
+  assert.equal(file304.status, 304);
 
   const deleteRes = await app.fetch(
     new Request(`https://ytgeo.duyvo.win/api/videos/${created.data.id}`, {
@@ -228,10 +332,14 @@ test('Worker runtime code contains zero Node.js built-in imports and all D1 SQL 
     'src/worker.ts',
     'src/worker/routes/public.routes.ts',
     'src/worker/routes/admin.routes.ts',
+    'src/worker/routes/admin.helpers.ts',
     'src/core/types.ts',
     'src/core/config.ts',
     'src/core/d1-schema.ts',
+    'src/core/edge-cache.ts',
+    'src/core/edge-security.ts',
     'src/core/auth.middleware.ts',
+    'src/modules/seo-geo/application/video-ssr.renderer.ts',
   ];
   for (const relPath of workerFiles) {
     const content = fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');

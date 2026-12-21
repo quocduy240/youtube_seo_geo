@@ -170,6 +170,8 @@ async function startServer() {
   app.get('/llms.txt', handleWorkerBridge);
   app.get('/llms-full.txt', handleWorkerBridge);
   app.get('/sitemap.xml', handleWorkerBridge);
+  app.get('/robots.txt', handleWorkerBridge);
+  app.get('/video/:slug', handleWorkerBridge);
 
   if (IS_PROD) {
     const distDir = path.resolve(process.cwd(), 'dist');

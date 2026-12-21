@@ -259,21 +259,33 @@ export class D1VideoRepository implements VideoRepository {
       : ' ORDER BY COALESCE(v.published_at, v.created_at) DESC';
 
     try {
-      const countRow = await this.db
+      const countStmt = this.db
         .prepare(`SELECT COUNT(*) AS total ${fromClause}${whereSql}`)
-        .bind(...params)
-        .first<{ total: number }>();
-
-      const rows = await this.db
+        .bind(...params);
+      const rowsStmt = this.db
         .prepare(
           `SELECT v.id, v.slug, v.title, v.seo_title, v.speaker, v.category, v.published_at, v.thumbnail_url, v.tldr_summary ${fromClause}${whereSql}${orderSql} LIMIT ? OFFSET ?`,
         )
-        .bind(...params, limit, offset)
-        .all<VideoSummaryRow>();
+        .bind(...params, limit, offset);
+
+      let totalCount = 0;
+      let summaryRows: VideoSummaryRow[] = [];
+
+      if (typeof this.db.batch === 'function') {
+        const [countRes, rowsRes] = await this.db.batch([countStmt, rowsStmt]);
+        const firstCount = (countRes?.results as Array<{ total: number }> | undefined)?.[0];
+        totalCount = Number(firstCount?.total ?? 0);
+        summaryRows = (rowsRes?.results as VideoSummaryRow[] | undefined) ?? [];
+      } else {
+        const countRow = await countStmt.first<{ total: number }>();
+        const rows = await rowsStmt.all<VideoSummaryRow>();
+        totalCount = Number(countRow?.total ?? 0);
+        summaryRows = rows.results ?? [];
+      }
 
       return {
-        items: (rows.results ?? []).map(mapSummaryRow),
-        total: Number(countRow?.total ?? 0),
+        items: summaryRows.map(mapSummaryRow),
+        total: totalCount,
         page,
         limit,
       };

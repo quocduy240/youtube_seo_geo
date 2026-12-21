@@ -252,9 +252,18 @@ export function VideoDetailDrawer({
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <a
+                    href={`/video/${encodeURIComponent(video.slug)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Trang SEO/SSR
+                  </a>
+                  <a
                     href={video.youtubeUrl}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />

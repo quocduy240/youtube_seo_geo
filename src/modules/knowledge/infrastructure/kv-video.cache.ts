@@ -73,8 +73,27 @@ export class KVVideoCache implements VideoCachePort {
     });
   }
 
+  public async getBootstrap<T>(): Promise<T | null> {
+    const raw = await this.kv.get(buildKvKey.bootstrap());
+    if (!raw) {
+      return null;
+    }
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  public async setBootstrap(payload: unknown): Promise<void> {
+    await this.kv.put(buildKvKey.bootstrap(), JSON.stringify(payload), {
+      expirationTtl: CACHE_TTL_SECONDS.bootstrap,
+    });
+  }
+
   public async invalidateGeoCaches(): Promise<void> {
     await Promise.all([
+      this.kv.delete(buildKvKey.bootstrap()),
       this.kv.delete(buildKvKey.llmsTxt(false)),
       this.kv.delete(buildKvKey.llmsTxt(true)),
       this.kv.delete(buildKvKey.sitemapXml()),

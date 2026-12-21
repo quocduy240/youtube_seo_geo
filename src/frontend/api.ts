@@ -25,6 +25,16 @@ export interface ExportApiResult extends ExportArtifact {
   downloadUrl?: string;
 }
 
+export interface BootstrapPayload {
+  siteUrl: string;
+  authStatus: AuthStatusInfo;
+  videos: VideoSummary[];
+  totalVideos: number;
+  channels: ChannelRecord[];
+  jobs: IngestJobRecord[];
+  exportFormats: ExportFormatMeta[];
+}
+
 interface ApiEnvelope<T> {
   ok: boolean;
   data?: T;
@@ -80,6 +90,11 @@ async function requestJson<T>(
 }
 
 export const apiClient = {
+  async getBootstrap(): Promise<BootstrapPayload> {
+    const { data } = await requestJson<BootstrapPayload>('/api/v1/bootstrap');
+    return data;
+  },
+
   async getAuthStatus(): Promise<AuthStatusInfo> {
     const { data } = await requestJson<AuthStatusInfo>('/api/auth/status');
     return data;
@@ -253,7 +268,9 @@ export const apiClient = {
     return data;
   },
 
-  async fetchTextEndpoint(path: '/llms.txt' | '/llms-full.txt' | '/sitemap.xml'): Promise<string> {
+  async fetchTextEndpoint(
+    path: '/llms.txt' | '/llms-full.txt' | '/sitemap.xml' | '/robots.txt',
+  ): Promise<string> {
     const response = await fetch(path);
     if (!response.ok) {
       throw new Error(`Không thể tải ${path} (HTTP ${response.status})`);

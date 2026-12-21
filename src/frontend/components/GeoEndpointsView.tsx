@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import { Check, Copy, RefreshCw } from 'lucide-react';
 import { apiClient } from '../api';
 
-type GeoTab = '/llms.txt' | '/llms-full.txt' | '/sitemap.xml';
+type GeoTab = '/llms.txt' | '/llms-full.txt' | '/sitemap.xml' | '/robots.txt';
 
 /**
- * Live preview console for GEO AI Search endpoints (/llms.txt, /llms-full.txt, /sitemap.xml)
+ * Live preview console for GEO AI Search endpoints (/llms.txt, /llms-full.txt, /sitemap.xml, /robots.txt)
  * alongside provisioned Cloudflare ytseogep binding details.
  */
 export function GeoEndpointsView() {
@@ -45,7 +45,7 @@ export function GeoEndpointsView() {
           GEO Endpoints &amp; Hạ tầng Cloudflare
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Kiểm tra trực tiếp phản hồi /llms.txt, /sitemap.xml phục vụ AI Search và cấu hình đã nối sẵn cho dự án ytseogep.
+          Kiểm tra trực tiếp phản hồi /llms.txt, /sitemap.xml, /robots.txt phục vụ AI Search và cấu hình Edge Cache cho dự án ytseogep.
         </p>
       </div>
 
@@ -74,14 +74,16 @@ export function GeoEndpointsView() {
         <div>
           <p className="text-xs font-medium text-slate-500">R2 Object Storage (R2)</p>
           <p className="mt-1 font-mono text-sm font-semibold text-slate-900">ytseogep-r2</p>
-          <p className="mt-0.5 text-xs text-slate-500">Raw JSON · Transcripts · Uploads</p>
+          <p className="mt-0.5 text-xs text-slate-500">Smart Placement · PoP Cache · R2</p>
         </div>
       </div>
 
       <div className="rounded-xl border border-slate-200 bg-white">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
-          <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1" role="tablist">
-            {(['/llms.txt', '/llms-full.txt', '/sitemap.xml'] as GeoTab[]).map((tab) => (
+          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1" role="tablist">
+            {(
+              ['/llms.txt', '/llms-full.txt', '/sitemap.xml', '/robots.txt'] as GeoTab[]
+            ).map((tab) => (
               <button
                 key={tab}
                 type="button"

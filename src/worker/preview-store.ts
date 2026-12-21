@@ -421,6 +421,11 @@ export function createLocalCloudflareBindings(options?: {
         },
 
         async all<T = Record<string, unknown>>(): Promise<{ results: T[] }> {
+          if (sql.includes('SELECT COUNT(*) AS total') && sql.includes('FROM videos')) {
+            assertTableExists('videos');
+            const matched = filterVideos(sql, params);
+            return { results: [{ total: matched.length }] as unknown as T[] };
+          }
           if (sql.includes('FROM videos')) {
             assertTableExists('videos');
             const hasOffset = sql.includes('LIMIT ? OFFSET ?');
@@ -594,6 +599,19 @@ export function createLocalCloudflareBindings(options?: {
         all: <T = Record<string, unknown>>() => executeStatement([]).all<T>(),
         run: () => executeStatement([]).run(),
       };
+    },
+    async batch(statements: Array<{ all: () => Promise<{ results: unknown[] }>; first?: () => Promise<unknown> }>) {
+      const output: Array<{ results: unknown[] }> = [];
+      for (const stmt of statements) {
+        const res = await stmt.all();
+        if (res.results.length === 0 && typeof stmt.first === 'function') {
+          const single = await stmt.first();
+          output.push({ results: single ? [single] : [] });
+        } else {
+          output.push(res);
+        }
+      }
+      return output;
     },
   } as unknown as D1Database;
 

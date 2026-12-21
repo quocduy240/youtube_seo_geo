@@ -14,7 +14,7 @@ export const DEFAULT_PUBLIC_SITE_URL = 'https://ytgeo.duyvo.win' as const;
 /**
  * Cache key version prefix. Bump whenever cached payload schemas change.
  */
-export const CACHE_VERSION = 'v1' as const;
+export const CACHE_VERSION = 'v2' as const;
 
 /**
  * Default Gemini model identifier used for server-side SEO/GEO enrichment.
@@ -40,6 +40,7 @@ export const SEO_LIMITS = {
  * Edge KV cache TTL durations in seconds.
  */
 export const CACHE_TTL_SECONDS = {
+  bootstrap: 180,
   videoSeo: 3600,
   llmsTxt: 1800,
   sitemapXml: 1800,
@@ -228,6 +229,7 @@ export function sanitizeStorageSegment(raw: string): string {
  * Deterministic versioned Cloudflare KV key builders.
  */
 export const buildKvKey = {
+  bootstrap: (): string => `${CACHE_VERSION}:bootstrap:public`,
   videoSeo: (slug: string): string =>
     `${CACHE_VERSION}:video:seo:${sanitizeStorageSegment(slug)}`,
   llmsTxt: (full = false): string =>

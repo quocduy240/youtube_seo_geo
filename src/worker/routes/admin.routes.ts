@@ -7,6 +7,7 @@ import {
   resolveKvBinding,
   resolveR2Binding,
 } from '../../core/config';
+import { enforceKvIpRateLimit } from '../../core/edge-security';
 import {
   ExternalServiceError,
   NotFoundError,
@@ -31,45 +32,18 @@ import {
 } from '../../modules/seo-geo/domain/seo-geo.schema';
 import { GeminiSeoGeoClient } from '../../modules/seo-geo/infrastructure/gemini-seo.client';
 import {
+  ALLOWED_UPLOAD_EXTENSIONS,
+  MAX_UPLOAD_BYTES,
+  extractVideoIdFallback,
+  purgePublicEdgeCaches,
+  resolveAdminSiteUrl as resolveSiteUrl,
+} from './admin.helpers';
+import {
   exportBodySchema,
   ingestBodySchema,
   manualVideoSchema,
   updateVideoSchema,
 } from './admin.schemas';
-
-const ALLOWED_UPLOAD_EXTENSIONS = new Set([
-  'png',
-  'jpg',
-  'jpeg',
-  'webp',
-  'gif',
-  'svg',
-  'pdf',
-  'txt',
-]);
-const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
-
-function resolveSiteUrl(envSiteUrl: string | undefined, requestUrl: string): string {
-  if (envSiteUrl && envSiteUrl.trim()) {
-    return envSiteUrl.trim().replace(/\/+$/, '');
-  }
-  const parsed = new URL(requestUrl);
-  return `${parsed.protocol}//${parsed.host}`;
-}
-
-function extractVideoIdFallback(youtubeUrl: string, explicitId?: string): string {
-  if (explicitId) return explicitId;
-  try {
-    const parsed = new URL(youtubeUrl);
-    const v = parsed.searchParams.get('v');
-    if (v) return v;
-    const seg = parsed.pathname.split('/').filter(Boolean).pop();
-    if (seg && seg.length === 11) return seg;
-  } catch {
-    // fallback below
-  }
-  return `vid_${crypto.randomUUID().slice(0, 8)}`;
-}
 
 /**
  * Registers all admin-only routes protected by Bearer ADMIN_TOKEN or CF Access JWT.
@@ -82,15 +56,27 @@ export function registerAdminRoutes(
     customTokenVerifier: options?.customTokenVerifier,
   });
 
-  app.post('/api/auth/verify', adminGuard, (c) => {
-    return c.json({
-      ok: true,
-      data: {
-        authenticated: true,
-        admin: c.get('admin'),
-      },
-    });
-  });
+  app.post(
+    '/api/auth/verify',
+    async (c, next) => {
+      await enforceKvIpRateLimit(resolveKvBinding(c.env), c.req.raw, {
+        scope: 'admin-auth-verify',
+        maxRequests: 20,
+        windowSeconds: 300,
+      });
+      await next();
+    },
+    adminGuard,
+    (c) => {
+      return c.json({
+        ok: true,
+        data: {
+          authenticated: true,
+          admin: c.get('admin'),
+        },
+      });
+    },
+  );
 
   app.post('/api/ingest', adminGuard, async (c) => {
     const body = await c.req.json().catch(() => null);
@@ -136,6 +122,11 @@ export function registerAdminRoutes(
     });
 
     const result = await useCase.execute(parsed.data);
+    purgePublicEdgeCaches(
+      c,
+      siteUrl,
+      result.videos.map((v) => v.slug),
+    );
     return c.json({ ok: true, data: result }, 201);
   });
 
@@ -209,6 +200,7 @@ export function registerAdminRoutes(
       await cache.setVideoBySlug(saved);
       await cache.invalidateGeoCaches();
     }
+    purgePublicEdgeCaches(c, siteUrl, [saved.slug]);
 
     return c.json({ ok: true, data: saved }, 201);
   });
@@ -285,6 +277,7 @@ export function registerAdminRoutes(
       await cache.setVideoBySlug(saved);
       await cache.invalidateGeoCaches();
     }
+    purgePublicEdgeCaches(c, siteUrl, [saved.slug]);
 
     return c.json({ ok: true, data: saved });
   });
@@ -304,6 +297,11 @@ export function registerAdminRoutes(
       await cache.invalidateVideoSlug(existing.slug);
       await cache.invalidateGeoCaches();
     }
+    purgePublicEdgeCaches(
+      c,
+      resolveSiteUrl(c.env.PUBLIC_SITE_URL, c.req.url),
+      [existing.slug],
+    );
 
     return c.json({ ok: true, data: { deleted: true, id } });
   });
@@ -380,6 +378,7 @@ export function registerAdminRoutes(
       await cache.setVideoBySlug(saved);
       await cache.invalidateGeoCaches();
     }
+    purgePublicEdgeCaches(c, siteUrl, [saved.slug]);
 
     return c.json({ ok: true, data: saved });
   });

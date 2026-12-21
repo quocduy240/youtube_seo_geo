@@ -5,6 +5,8 @@ import {
   resolveR2Binding,
 } from './core/config';
 import { ensureD1Schema, isMissingTableError } from './core/d1-schema';
+import { purgeEdgeCachePaths } from './core/edge-cache';
+import { applyEdgeSecurityHeaders } from './core/edge-security';
 import { normalizeError } from './core/errors';
 import { createLogger } from './core/logger';
 import type {
@@ -86,12 +88,16 @@ export function createWorkerApp(
       path !== '/api/health' &&
       !path.startsWith('/api/auth/') &&
       path !== '/api/export/formats' &&
+      path !== '/robots.txt' &&
       !path.startsWith('/api/files/');
     if (requiresDatabase && c.env.DB) {
       await ensureAppSchema(c.env.DB);
     }
 
     await next();
+
+    const isHttps = new URL(c.req.url).protocol === 'https:';
+    applyEdgeSecurityHeaders(c.res.headers, isHttps);
   });
 
   app.onError((err, c) => {
@@ -142,9 +148,11 @@ export default {
     const url = new URL(request.url);
     const isBackendRoute =
       url.pathname.startsWith('/api/') ||
+      url.pathname.startsWith('/video/') ||
       url.pathname === '/llms.txt' ||
       url.pathname === '/llms-full.txt' ||
-      url.pathname === '/sitemap.xml';
+      url.pathname === '/sitemap.xml' ||
+      url.pathname === '/robots.txt';
 
     if (isBackendRoute) {
       return workerApp.fetch(request, env, ctx);
@@ -194,6 +202,12 @@ export default {
           useCase.execute({ url: ch.url, maxVideos: 5, enrichWithAi: false }),
         ),
       ).then((results) => {
+        const siteUrl = env.PUBLIC_SITE_URL ?? DEFAULT_PUBLIC_SITE_URL;
+        purgeEdgeCachePaths(
+          siteUrl,
+          ['/api/v1/bootstrap', '/api/videos', '/llms.txt', '/llms-full.txt', '/sitemap.xml'],
+          ctx,
+        );
         logger.info('Completed scheduled YouTube channel sync', {
           totalChannels: channels.length,
           succeeded: results.filter((r) => r.status === 'fulfilled').length,
