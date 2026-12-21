@@ -1,21 +1,31 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
+  Archive,
   Check,
+  CheckCircle2,
   Copy,
   Download,
   FileCode2,
   GitBranch,
+  Image as ImageIcon,
   Layers,
   Lock,
   Sparkles,
 } from 'lucide-react';
 import type {
+  AtomStatus,
+  ContentGapRow,
   EntityRecord,
+  GeoCoverageReport,
   KnowledgeAtom,
   SatelliteBriefRecord,
   SvgTemplateId,
 } from '../../core/geoTypes';
 import { apiClient } from '../api';
+import { compilerApi } from '../compilerApi';
+
+const ContentGapMatrix = lazy(() => import('./ContentGapMatrix'));
+const CompilerOpsPanel = lazy(() => import('./CompilerOpsPanel'));
 
 interface KnowledgeGraphViewProps {
   isAdmin: boolean;
@@ -30,6 +40,8 @@ interface SvgTemplateOption {
   defaultSubtitle: string;
   defaultItems: string[];
 }
+
+type SatelliteExportChoice = 'satellite_md' | 'sql_d1' | 'kv_bulk' | 'video_script_json';
 
 const ENTITY_TYPE_LABELS: Record<string, string> = {
   ingredient: 'Nguyên liệu',
@@ -50,6 +62,12 @@ const INTENT_LABELS: Record<string, string> = {
   so_sanh: 'So sánh',
 };
 
+const STATUS_BADGE: Record<AtomStatus, { label: string; cls: string }> = {
+  approved: { label: 'Đã duyệt', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200' },
+  draft: { label: 'Bản nháp', cls: 'bg-amber-50 text-amber-800 ring-amber-200' },
+  archived: { label: 'Lưu trữ', cls: 'bg-slate-100 text-slate-600 ring-slate-200' },
+};
+
 export function KnowledgeGraphView({
   isAdmin,
   onRequireAdmin,
@@ -58,14 +76,18 @@ export function KnowledgeGraphView({
   const [atoms, setAtoms] = useState<KnowledgeAtom[]>([]);
   const [briefs, setBriefs] = useState<SatelliteBriefRecord[]>([]);
   const [templates, setTemplates] = useState<SvgTemplateOption[]>([]);
+  const [gapRows, setGapRows] = useState<ContentGapRow[]>([]);
+  const [coverage, setCoverage] = useState<GeoCoverageReport | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'all' | AtomStatus>('all');
+  const [updatingAtomId, setUpdatingAtomId] = useState<string | null>(null);
+
   const [selectedTemplate, setSelectedTemplate] = useState<SvgTemplateId>('yin_yang_balance');
   const [svgTitle, setSvgTitle] = useState('');
+  const [previewMode, setPreviewMode] = useState<'svg' | 'og_png'>('svg');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [exportFormat, setExportFormat] = useState<'satellite_md' | 'sql_d1' | 'kv_bulk'>(
-    'satellite_md',
-  );
+  const [exportFormat, setExportFormat] = useState<SatelliteExportChoice>('satellite_md');
   const [exporting, setExporting] = useState(false);
   const [exportPreview, setExportPreview] = useState<{
     filename: string;
@@ -74,39 +96,62 @@ export function KnowledgeGraphView({
   } | null>(null);
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => {
-    let active = true;
+  const loadGraphData = useCallback(async () => {
     setLoading(true);
     setError(null);
-    Promise.all([
-      apiClient.listEntities(),
-      apiClient.listAtoms(),
-      apiClient.listBriefs(),
-      apiClient.listSvgTemplates(),
-    ])
-      .then(([ent, at, br, tpl]) => {
-        if (!active) return;
-        setEntities(ent);
-        setAtoms(at);
-        setBriefs(br);
-        setTemplates(tpl);
-      })
-      .catch((err) => {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : 'Không tải được dữ liệu Knowledge Graph');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
+    try {
+      const [ent, at, br, tpl, gaps, cov] = await Promise.all([
+        apiClient.listEntities(),
+        apiClient.listAtoms(),
+        apiClient.listBriefs(),
+        apiClient.listSvgTemplates(),
+        compilerApi.getContentGapMatrix(),
+        compilerApi.getGeoCoverage(),
+      ]);
+      setEntities(ent);
+      setAtoms(at);
+      setBriefs(br);
+      setTemplates(tpl);
+      setGapRows(gaps);
+      setCoverage(cov);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không tải được dữ liệu Knowledge Graph');
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const svgUrl = `/api/v1/svg/${selectedTemplate}${
-    svgTitle.trim() ? `?title=${encodeURIComponent(svgTitle.trim())}` : ''
-  }`;
+  useEffect(() => {
+    void loadGraphData();
+  }, [loadGraphData]);
+
+  const querySuffix = svgTitle.trim() ? `?title=${encodeURIComponent(svgTitle.trim())}` : '';
+  const svgUrl = `/api/v1/svg/${selectedTemplate}${querySuffix}`;
+  const ogPngUrl = `/api/v1/og/${selectedTemplate}.png${querySuffix}`;
+
+  const visibleAtoms =
+    statusFilter === 'all'
+      ? atoms
+      : atoms.filter((atom) => (atom.status ?? 'draft') === statusFilter);
+
+  const handleUpdateAtomStatus = async (atomId: string, nextStatus: AtomStatus) => {
+    if (!isAdmin) {
+      onRequireAdmin();
+      return;
+    }
+    setUpdatingAtomId(atomId);
+    setError(null);
+    try {
+      const updated = await compilerApi.updateAtomStatus(atomId, nextStatus);
+      setAtoms((prev) => prev.map((a) => (a.id === atomId ? updated : a)));
+      const refreshedCoverage = await compilerApi.getGeoCoverage().catch(() => null);
+      if (refreshedCoverage) setCoverage(refreshedCoverage);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể cập nhật trạng thái duyệt');
+    } finally {
+      setUpdatingAtomId(null);
+    }
+  };
 
   const handleSatelliteExport = async () => {
     if (!isAdmin) {
@@ -153,11 +198,10 @@ export function KnowledgeGraphView({
         <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              Knowledge Graph & Infographic SVG
+              Master Knowledge Compiler & SVG/OG Engine
             </h1>
             <p className="mt-1 text-sm text-slate-600">
-              Hệ thực thể chuẩn hóa (Entities), Đơn vị tri thức nguyên tử (Knowledge Atoms) và bộ
-              render SVG thuần xác định (Zero-LLM) phục vụ site vệ tinh.
+              Thực thể chuẩn hóa, quy trình duyệt YMYL cho Knowledge Atoms, Content Gap Heatmap và trình render SVG/OpenGraph PNG thuần xác định.
             </p>
           </div>
           <div className="grid grid-cols-3 gap-3 text-center">
@@ -175,6 +219,32 @@ export function KnowledgeGraphView({
             </div>
           </div>
         </div>
+
+        {coverage && (
+          <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50/80 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-800">
+                Độ phủ GEO 4 Lớp (GEO Coverage Score)
+              </span>
+              <span className="text-sm font-bold text-emerald-700">
+                {coverage.coveragePercent}% ({coverage.fullyCoveredVideos}/{coverage.totalVideos} video đạt chuẩn)
+              </span>
+            </div>
+            <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+              <div
+                className="h-full rounded-full bg-emerald-600 transition-all"
+                style={{ width: `${Math.min(100, Math.max(0, coverage.coveragePercent))}%` }}
+              />
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-slate-600 sm:grid-cols-4">
+              <div>Transcript R2: <strong>{coverage.withTranscript}</strong></div>
+              <div>Atom đã duyệt: <strong>{coverage.withApprovedAtom}</strong></div>
+              <div>Gắn Thực thể: <strong>{coverage.withEntityLink}</strong></div>
+              <div>Có SVG/OG: <strong>{coverage.withSvgTemplate}</strong></div>
+            </div>
+          </div>
+        )}
+
         {error && (
           <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {error}
@@ -227,9 +297,27 @@ export function KnowledgeGraphView({
 
         <div className="space-y-4 lg:col-span-7">
           <div className="rounded-2xl border border-slate-200 bg-white p-5">
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <Layers className="h-4 w-4 text-emerald-600" />
-              <h2>Đơn vị Tri thức Nguyên tử (Knowledge Atoms)</h2>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <Layers className="h-4 w-4 text-emerald-600" />
+                <h2>Kiểm duyệt Knowledge Atoms (YMYL Workflow)</h2>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(['all', 'approved', 'draft', 'archived'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setStatusFilter(tab)}
+                    className={`h-9 rounded-lg px-2.5 text-xs font-medium transition-colors ${
+                      statusFilter === tab
+                        ? 'bg-slate-900 text-white'
+                        : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {tab === 'all' ? 'Tất cả' : STATUS_BADGE[tab].label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {loading ? (
@@ -237,70 +325,105 @@ export function KnowledgeGraphView({
                 <div className="h-28 animate-pulse rounded-xl bg-slate-100" />
                 <div className="h-28 animate-pulse rounded-xl bg-slate-100" />
               </div>
-            ) : atoms.length === 0 ? (
-              <p className="mt-4 text-sm text-slate-500">Chưa có Knowledge Atom nào.</p>
+            ) : visibleAtoms.length === 0 ? (
+              <p className="mt-4 text-sm text-slate-500">Không có Knowledge Atom nào ở trạng thái này.</p>
             ) : (
               <div className="mt-4 space-y-3">
-                {atoms.map((atom) => (
-                  <article
-                    key={atom.id}
-                    className="rounded-xl border border-slate-200 bg-white p-4 transition-colors hover:border-slate-300"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-sm font-semibold text-slate-900">{atom.title}</h3>
-                      <div className="flex items-center gap-2 text-xs text-slate-500">
-                        <span className="rounded-md bg-orange-50 px-2 py-0.5 font-medium text-orange-700">
-                          {INTENT_LABELS[atom.intentCluster] ?? atom.intentCluster}
-                        </span>
-                        <span>
-                          {atom.startSec}s–{atom.endSec}s
-                        </span>
+                {visibleAtoms.map((atom) => {
+                  const status: AtomStatus = atom.status ?? 'draft';
+                  const badge = STATUS_BADGE[status] ?? STATUS_BADGE.draft;
+                  return (
+                    <article
+                      key={atom.id}
+                      className="rounded-xl border border-slate-200 bg-white p-4 transition-colors hover:border-slate-300"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-sm font-semibold text-slate-900">{atom.title}</h3>
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                          <span className={`rounded-md px-2 py-0.5 font-medium ring-1 ${badge.cls}`}>
+                            {badge.label}
+                          </span>
+                          <span className="rounded-md bg-orange-50 px-2 py-0.5 font-medium text-orange-700">
+                            {INTENT_LABELS[atom.intentCluster] ?? atom.intentCluster}
+                          </span>
+                          <span>
+                            {atom.startSec}s–{atom.endSec}s
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                    <p className="mt-2 text-xs leading-relaxed text-slate-700">
-                      {atom.blufAnswer}
-                    </p>
-                    {atom.actionableSteps.length > 0 && (
-                      <ol className="mt-2.5 list-decimal space-y-1 pl-4 text-xs text-slate-600">
-                        {atom.actionableSteps.slice(0, 3).map((step, index) => (
-                          <li key={index}>{step}</li>
-                        ))}
-                      </ol>
-                    )}
-                    {atom.svgTemplate && (
-                      <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5">
+                      <p className="mt-2 text-xs leading-relaxed text-slate-700">
+                        {atom.blufAnswer}
+                      </p>
+                      {atom.actionableSteps.length > 0 && (
+                        <ol className="mt-2.5 list-decimal space-y-1 pl-4 text-xs text-slate-600">
+                          {atom.actionableSteps.slice(0, 3).map((step, index) => (
+                            <li key={index}>{step}</li>
+                          ))}
+                        </ol>
+                      )}
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
                         <span className="text-[11px] text-slate-500">
                           Diễn giả: {atom.speaker}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedTemplate(atom.svgTemplate!);
-                            setSvgTitle(atom.title);
-                          }}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-100 px-3 text-xs font-medium text-slate-700 hover:bg-slate-200"
-                        >
-                          <Sparkles className="h-3.5 w-3.5 text-orange-600" />
-                          Xem sơ đồ SVG
-                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {status !== 'approved' && (
+                            <button
+                              type="button"
+                              disabled={updatingAtomId === atom.id}
+                              onClick={() => void handleUpdateAtomStatus(atom.id, 'approved')}
+                              className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-60"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Duyệt
+                            </button>
+                          )}
+                          {status !== 'archived' && (
+                            <button
+                              type="button"
+                              disabled={updatingAtomId === atom.id}
+                              onClick={() => void handleUpdateAtomStatus(atom.id, 'archived')}
+                              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+                            >
+                              <Archive className="h-3.5 w-3.5" />
+                              Lưu trữ
+                            </button>
+                          )}
+                          {atom.svgTemplate && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedTemplate(atom.svgTemplate!);
+                                setSvgTitle(atom.title);
+                              }}
+                              className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-slate-100 px-3 text-xs font-medium text-slate-700 hover:bg-slate-200"
+                            >
+                              <Sparkles className="h-3.5 w-3.5 text-orange-600" />
+                              Xem sơ đồ
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    )}
-                  </article>
-                ))}
+                    </article>
+                  );
+                })}
               </div>
             )}
           </div>
         </div>
       </section>
 
+      <Suspense fallback={<div className="h-40 animate-pulse rounded-2xl bg-slate-100" />}>
+        <ContentGapMatrix rows={gapRows} loading={loading} />
+      </Suspense>
+
       <section className="rounded-2xl border border-slate-200 bg-white p-6">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h2 className="text-lg font-semibold text-slate-900">
-              Trình dựng Infographic SVG Thuần Xác Định (Zero-LLM)
+              Trình dựng Infographic SVG & OpenGraph PNG (1200×630)
             </h2>
             <p className="mt-1 text-xs text-slate-600">
-              Render trực tiếp từ Edge qua <code className="rounded bg-slate-100 px-1.5 py-0.5">/api/v1/svg/:templateId</code> với cơ chế thoát XML chống XSS.
+              Render Zero-LLM trực tiếp tại Edge qua <code className="rounded bg-slate-100 px-1.5 py-0.5">/api/v1/svg/:id</code> và ảnh chia sẻ <code className="rounded bg-slate-100 px-1.5 py-0.5">/api/v1/og/:id.png</code> cache trên R2.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -334,21 +457,62 @@ export function KnowledgeGraphView({
               placeholder="Để trống để dùng tiêu đề mặc định..."
               className="h-11 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 outline-none focus:border-orange-500"
             />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setPreviewMode('svg')}
+                className={`h-10 flex-1 rounded-lg text-xs font-medium ${
+                  previewMode === 'svg'
+                    ? 'bg-slate-900 text-white'
+                    : 'border border-slate-200 bg-white text-slate-700'
+                }`}
+              >
+                Xem Vector SVG
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewMode('og_png')}
+                className={`inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg text-xs font-medium ${
+                  previewMode === 'og_png'
+                    ? 'bg-slate-900 text-white'
+                    : 'border border-slate-200 bg-white text-slate-700'
+                }`}
+              >
+                <ImageIcon className="h-3.5 w-3.5" />
+                OpenGraph PNG
+              </button>
+            </div>
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
               <p className="font-semibold text-slate-800">Đường dẫn nhúng trực tiếp:</p>
-              <p className="mt-1 break-all font-mono text-[11px] text-slate-700">{svgUrl}</p>
+              <p className="mt-1 break-all font-mono text-[11px] text-slate-700">
+                {previewMode === 'svg' ? svgUrl : ogPngUrl}
+              </p>
             </div>
           </div>
 
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-950 p-3 lg:col-span-8">
             <img
-              src={svgUrl}
-              alt="Xem trước Infographic SVG thuần xác định"
+              src={previewMode === 'svg' ? svgUrl : ogPngUrl}
+              alt={
+                previewMode === 'svg'
+                  ? 'Xem trước Infographic SVG thuần xác định'
+                  : 'Xem trước OpenGraph PNG 1200x630'
+              }
               className="h-auto w-full rounded-lg"
             />
           </div>
         </div>
       </section>
+
+      <Suspense fallback={<div className="h-44 animate-pulse rounded-2xl bg-slate-100" />}>
+        <CompilerOpsPanel
+          isAdmin={isAdmin}
+          onRequireAdmin={onRequireAdmin}
+          entities={entities}
+          briefs={briefs}
+          onDataChanged={() => void loadGraphData()}
+        />
+      </Suspense>
 
       <section className="rounded-2xl border border-slate-200 bg-white p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -360,21 +524,20 @@ export function KnowledgeGraphView({
               </h2>
             </div>
             <p className="mt-1 text-xs text-slate-600">
-              Xuất đồng bộ Knowledge Graph sang Markdown Brief chuẩn GEO, SQL thuần D1 hoặc KV Bulk v2.
+              Xuất đồng bộ Knowledge Graph sang Markdown Brief kèm Internal Links, SQL thuần D1, KV Bulk v3 hoặc kịch bản Video ngắn JSON.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <select
               aria-label="Chọn định dạng xuất vệ tinh"
               value={exportFormat}
-              onChange={(e) =>
-                setExportFormat(e.target.value as 'satellite_md' | 'sql_d1' | 'kv_bulk')
-              }
+              onChange={(e) => setExportFormat(e.target.value as SatelliteExportChoice)}
               className="h-11 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800"
             >
               <option value="satellite_md">Satellite GEO Brief (.md)</option>
               <option value="sql_d1">Cloudflare D1 SQL (.sql)</option>
-              <option value="kv_bulk">Cloudflare KV Bulk v2 (.json)</option>
+              <option value="kv_bulk">Cloudflare KV Bulk v3 (.json)</option>
+              <option value="video_script_json">Short Video Script 60s (.json)</option>
             </select>
             <button
               type="button"

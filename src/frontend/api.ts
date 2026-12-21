@@ -70,12 +70,16 @@ export function hasAdminToken(): boolean {
   return inMemoryAdminToken.length > 0;
 }
 
-function buildHeaders(extra?: Record<string, string>): HeadersInit {
+export function getAuthHeaders(extra?: Record<string, string>): HeadersInit {
   const headers: Record<string, string> = { ...(extra ?? {}) };
   if (inMemoryAdminToken) {
     headers.Authorization = `Bearer ${inMemoryAdminToken}`;
   }
   return headers;
+}
+
+function buildHeaders(extra?: Record<string, string>): HeadersInit {
+  return getAuthHeaders(extra);
 }
 
 async function requestJson<T>(
@@ -322,7 +326,9 @@ export const apiClient = {
     return data;
   },
 
-  async runSatelliteExport(format: 'sql_d1' | 'kv_bulk' | 'satellite_md'): Promise<{
+  async runSatelliteExport(
+    format: 'sql_d1' | 'kv_bulk' | 'satellite_md' | 'video_script_json',
+  ): Promise<{
     format: string;
     filename: string;
     contentType: string;

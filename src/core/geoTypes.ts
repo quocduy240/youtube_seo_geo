@@ -15,7 +15,17 @@ export type IntentCluster =
   | 'cau_hoi_thuong_gap'
   | 'so_sanh';
 
-export type AwarenessStage = 'awareness' | 'education' | 'consideration' | 'action';
+export type AwarenessStage =
+  | 'awareness'
+  | 'education'
+  | 'consideration'
+  | 'action'
+  | 'unaware'
+  | 'problem_aware'
+  | 'solution_aware'
+  | 'product_aware';
+
+export type AtomStatus = 'draft' | 'approved' | 'archived';
 
 export type RelationType =
   | 'mentions'
@@ -58,6 +68,9 @@ export interface KnowledgeAtom {
   ymylDisclaimerRequired: boolean;
   svgTemplate: SvgTemplateId | null;
   svgData: Record<string, unknown> | null;
+  status: AtomStatus;
+  reviewedAt: string | null;
+  reviewerEmail: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -86,6 +99,45 @@ export interface SatelliteBriefRecord {
   status: 'draft' | 'ready' | 'published';
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SatelliteTargetRecord {
+  id: string;
+  siteName: string;
+  domain: string;
+  toneProfile: string;
+  defaultCta: string | null;
+  webhookUrl: string | null;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ContentGapRow {
+  entityId: string;
+  entitySlug: string;
+  canonicalName: string;
+  entityType: EntityType;
+  counts: {
+    unaware: number;
+    problem_aware: number;
+    solution_aware: number;
+    product_aware: number;
+  };
+  totalAtoms: number;
+  missingStages: Array<'unaware' | 'problem_aware' | 'solution_aware' | 'product_aware'>;
+}
+
+export interface GeoCoverageReport {
+  totalVideos: number;
+  withTranscript: number;
+  withApprovedAtom: number;
+  withEntityLink: number;
+  withSvgTemplate: number;
+  fullyCoveredVideos: number;
+  coveragePercent: number;
+  pendingEnrichCount: number;
+  generatedAt: string;
 }
 
 export interface SatelliteBriefPayload {

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { VideoRecord } from '../../core/types';
 import { apiClient } from '../api';
+import { compilerApi } from '../compilerApi';
 
 interface VideoDetailDrawerProps {
   slug: string | null;
@@ -38,6 +39,7 @@ export function VideoDetailDrawer({
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [transcriptNotice, setTranscriptNotice] = useState<string | null>(null);
   const [copiedJsonLd, setCopiedJsonLd] = useState(false);
 
   const [seoTitle, setSeoTitle] = useState('');
@@ -142,6 +144,27 @@ export function VideoDetailDrawer({
     } finally {
       setBusyAction(null);
       e.target.value = '';
+    }
+  };
+
+  const handleTranscriptUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !video) return;
+    if (!isAdmin) return onRequireAdmin();
+    setBusyAction('transcript');
+    setError(null);
+    setTranscriptNotice(null);
+    try {
+      const res = await compilerApi.uploadVideoTranscript(video.id, file);
+      setTranscriptNotice(
+        `Đã lưu phụ đề thủ công lên R2 (${res.r2TranscriptKey}, ${res.characterCount} ký tự) và đưa vào hàng đợi tự làm giàu.`,
+      );
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Tải phụ đề lên R2 thất bại');
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -277,6 +300,16 @@ export function VideoDetailDrawer({
                     <Pencil className="h-3.5 w-3.5" />
                     {editing ? 'Xem chỉ đọc' : 'Chỉnh sửa'}
                   </button>
+                  <label className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap">
+                    <Upload className="h-3.5 w-3.5" />
+                    {busyAction === 'transcript' ? 'Đang tải phụ đề...' : 'Nạp .srt/.vtt'}
+                    <input
+                      type="file"
+                      accept=".srt,.vtt,.txt"
+                      onChange={handleTranscriptUpload}
+                      className="sr-only"
+                    />
+                  </label>
                   <button
                     type="button"
                     onClick={handleEnrichAi}
@@ -288,6 +321,12 @@ export function VideoDetailDrawer({
                   </button>
                 </div>
               </div>
+
+              {transcriptNotice && (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-800">
+                  {transcriptNotice}
+                </div>
+              )}
 
               {video.thumbnailUrl && (
                 <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100">

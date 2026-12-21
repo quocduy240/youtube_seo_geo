@@ -113,6 +113,64 @@ export class SatelliteBriefMdStrategy implements KnowledgeExportStrategy {
       }
     }
 
+    const internalLinks: Array<{ label: string; url: string; reason: string }> = [];
+    const seenUrls = new Set<string>();
+    const addLink = (label: string, url: string, reason: string) => {
+      if (internalLinks.length >= 5 || seenUrls.has(url)) return;
+      seenUrls.add(url);
+      internalLinks.push({ label: sanitizeYmylText(label), url, reason });
+    };
+
+    const currentEntityIds = new Set<string>(selectedBrief?.entityIds ?? []);
+    if (currentEntityIds.size === 0) {
+      for (const lnk of input.links) {
+        currentEntityIds.add(lnk.entityId);
+      }
+    }
+
+    for (const otherBrief of input.briefs) {
+      if (otherBrief.slug === slug) continue;
+      const sharedEntities = otherBrief.entityIds.filter((eid) => currentEntityIds.has(eid));
+      if (sharedEntities.length > 0 || otherBrief.intentCluster === intentCluster) {
+        addLink(
+          otherBrief.title,
+          `${baseUrl}/brief/${otherBrief.slug}`,
+          sharedEntities.length > 0 ? 'Chung thực thể cốt lõi' : `Cùng cụm ${intentCluster}`,
+        );
+      }
+    }
+
+    for (const atom of input.atoms) {
+      if (atom.slug === slug) continue;
+      const linkedToShared = input.links.some(
+        (lnk) => lnk.atomId === atom.id && currentEntityIds.has(lnk.entityId),
+      );
+      if (linkedToShared || atom.intentCluster === intentCluster) {
+        addLink(
+          atom.title,
+          `${baseUrl}/atom/${atom.slug}`,
+          linkedToShared ? 'Cùng cụm thực thể' : `Cùng chủ đề ${atom.intentCluster}`,
+        );
+      }
+    }
+
+    for (const entity of input.entities) {
+      if (internalLinks.length >= 3) break;
+      addLink(
+        `Từ điển thực thể: ${entity.canonicalName}`,
+        `${baseUrl}/entity/${entity.slug}`,
+        `Khái niệm liên quan (${entity.entityType})`,
+      );
+    }
+
+    if (internalLinks.length > 0) {
+      lines.push('## Liên kết nội bộ gợi ý', '');
+      for (const link of internalLinks.slice(0, 5)) {
+        lines.push(`- [${link.label}](${link.url}) — *${link.reason}*`);
+      }
+      lines.push('');
+    }
+
     lines.push('## Dữ liệu có cấu trúc Schema.org (JSON-LD)', '');
     lines.push('```json');
     lines.push(JSON.stringify(schemaGraph, null, 2));

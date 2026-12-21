@@ -1,3 +1,4 @@
+import { CACHE_VERSION } from '../../core/config';
 import type {
   KnowledgeExportArtifact,
   KnowledgeExportInput,
@@ -10,11 +11,11 @@ interface KvBulkEntry {
 }
 
 /**
- * Exports versioned (`v2:`) Knowledge Graph entries formatted for `wrangler kv bulk put`.
+ * Exports versioned (`v3:`) Knowledge Graph entries formatted for `wrangler kv bulk put`.
  */
 export class KvBulkKnowledgeStrategy implements KnowledgeExportStrategy {
   readonly format = 'kv_bulk' as const;
-  readonly label = 'Cloudflare KV Bulk JSON (v2)';
+  readonly label = `Cloudflare KV Bulk JSON (${CACHE_VERSION})`;
   readonly description =
     'Xuất mảng [{ key, value }] tương thích trực tiếp với wrangler kv bulk put cho edge cache vệ tinh.';
 
@@ -22,7 +23,7 @@ export class KvBulkKnowledgeStrategy implements KnowledgeExportStrategy {
     const entries: KvBulkEntry[] = [];
 
     entries.push({
-      key: 'v2:knowledge:index',
+      key: `${CACHE_VERSION}:knowledge:index`,
       value: JSON.stringify({
         siteUrl: input.siteUrl,
         entityCount: input.entities.length,
@@ -34,21 +35,21 @@ export class KvBulkKnowledgeStrategy implements KnowledgeExportStrategy {
 
     for (const entity of input.entities) {
       entries.push({
-        key: `v2:entity:${entity.slug}`,
+        key: `${CACHE_VERSION}:entity:${entity.slug}`,
         value: JSON.stringify(entity),
       });
     }
 
     for (const atom of input.atoms) {
       entries.push({
-        key: `v2:atom:${atom.slug}`,
+        key: `${CACHE_VERSION}:atom:${atom.slug}`,
         value: JSON.stringify(atom),
       });
     }
 
     for (const brief of input.briefs) {
       entries.push({
-        key: `v2:brief:${brief.slug}`,
+        key: `${CACHE_VERSION}:brief:${brief.slug}`,
         value: JSON.stringify(brief),
       });
     }

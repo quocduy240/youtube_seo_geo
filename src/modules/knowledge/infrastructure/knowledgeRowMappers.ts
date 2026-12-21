@@ -1,4 +1,5 @@
 import type {
+  AtomStatus,
   AwarenessStage,
   ContentEntityLink,
   EntityRecord,
@@ -7,6 +8,7 @@ import type {
   KnowledgeAtom,
   RelationType,
   SatelliteBriefRecord,
+  SatelliteTargetRecord,
   SvgTemplateId,
 } from '../../../core/geoTypes';
 
@@ -38,6 +40,9 @@ export interface KnowledgeAtomRow {
   ymyl_disclaimer_required: number;
   svg_template: string | null;
   svg_data_json: string | null;
+  status?: string | null;
+  reviewed_at?: string | null;
+  reviewer_email?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -68,6 +73,18 @@ export interface SatelliteBriefRow {
   updated_at: string;
 }
 
+export interface SatelliteTargetRow {
+  id: string;
+  site_name: string;
+  domain: string;
+  tone_profile: string;
+  default_cta: string | null;
+  webhook_url: string | null;
+  active: number;
+  created_at: string;
+  updated_at: string;
+}
+
 function safeParseJson<T>(raw: string | null | undefined, fallback: T): T {
   if (!raw) {
     return fallback;
@@ -94,6 +111,10 @@ export function mapEntityRow(row: EntityRow): EntityRecord {
 }
 
 export function mapAtomRow(row: KnowledgeAtomRow): KnowledgeAtom {
+  const rawStatus = row.status ?? 'draft';
+  const status: AtomStatus =
+    rawStatus === 'approved' || rawStatus === 'archived' ? rawStatus : 'draft';
+
   return {
     id: row.id,
     videoId: row.video_id,
@@ -110,6 +131,9 @@ export function mapAtomRow(row: KnowledgeAtomRow): KnowledgeAtom {
     ymylDisclaimerRequired: Number(row.ymyl_disclaimer_required ?? 1) === 1,
     svgTemplate: (row.svg_template as SvgTemplateId | null) ?? null,
     svgData: safeParseJson<Record<string, unknown> | null>(row.svg_data_json, null),
+    status,
+    reviewedAt: row.reviewed_at ?? null,
+    reviewerEmail: row.reviewer_email ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -140,6 +164,20 @@ export function mapBriefRow(row: SatelliteBriefRow): SatelliteBriefRecord {
     markdownContent: row.markdown_content,
     schemaJsonLd: safeParseJson<Record<string, unknown>>(row.schema_jsonld, {}),
     status: (row.status as SatelliteBriefRecord['status']) || 'ready',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapTargetRow(row: SatelliteTargetRow): SatelliteTargetRecord {
+  return {
+    id: row.id,
+    siteName: row.site_name,
+    domain: row.domain,
+    toneProfile: row.tone_profile || 'giao-duc-am-ap',
+    defaultCta: row.default_cta ?? null,
+    webhookUrl: row.webhook_url ?? null,
+    active: Number(row.active ?? 1) === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

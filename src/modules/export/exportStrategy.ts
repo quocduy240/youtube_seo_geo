@@ -5,7 +5,11 @@ import type {
   SatelliteBriefRecord,
 } from '../../core/geoTypes';
 
-export type KnowledgeExportFormat = 'sql_d1' | 'kv_bulk' | 'satellite_md';
+export type KnowledgeExportFormat =
+  | 'sql_d1'
+  | 'kv_bulk'
+  | 'satellite_md'
+  | 'video_script_json';
 
 export interface KnowledgeExportInput {
   siteUrl: string;

@@ -1,5 +1,6 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import type {
+  AtomStatus,
   AwarenessStage,
   ContentEntityLink,
   EntityRecord,
@@ -21,6 +22,9 @@ import {
   type KnowledgeAtomRow,
   type SatelliteBriefRow,
 } from './knowledgeRowMappers';
+
+const ATOM_SELECT_COLUMNS =
+  'id, video_id, slug, title, intent_cluster, awareness_stage, bluf_answer, actionable_steps_json, evidence_quote, start_sec, end_sec, speaker, ymyl_disclaimer_required, svg_template, svg_data_json, status, reviewed_at, reviewer_email, created_at, updated_at';
 
 /**
  * Pure parameterized Cloudflare D1 repository for Knowledge Graph entities,
@@ -129,6 +133,7 @@ export class KnowledgeRepository {
     ymylDisclaimerRequired?: boolean;
     svgTemplate?: SvgTemplateId | null;
     svgData?: Record<string, unknown> | null;
+    status?: AtomStatus;
   }): Promise<KnowledgeAtom> {
     const now = new Date().toISOString();
     const cleanTitle = sanitizeYmylText(input.title);
@@ -143,10 +148,11 @@ export class KnowledgeRepository {
     const endSec = Math.max(startSec, Math.floor(input.endSec ?? startSec));
     const speaker = (input.speaker ?? 'Chuyên gia').trim() || 'Chuyên gia';
     const ymylFlag = input.ymylDisclaimerRequired === false ? 0 : 1;
+    const status: AtomStatus = input.status ?? 'draft';
 
     await this.db
       .prepare(
-        'INSERT INTO knowledge_atoms (id, video_id, slug, title, intent_cluster, awareness_stage, bluf_answer, actionable_steps_json, evidence_quote, start_sec, end_sec, speaker, ymyl_disclaimer_required, svg_template, svg_data_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(slug) DO UPDATE SET title = excluded.title, intent_cluster = excluded.intent_cluster, awareness_stage = excluded.awareness_stage, bluf_answer = excluded.bluf_answer, actionable_steps_json = excluded.actionable_steps_json, evidence_quote = excluded.evidence_quote, start_sec = excluded.start_sec, end_sec = excluded.end_sec, speaker = excluded.speaker, ymyl_disclaimer_required = excluded.ymyl_disclaimer_required, svg_template = excluded.svg_template, svg_data_json = excluded.svg_data_json, updated_at = excluded.updated_at',
+        'INSERT INTO knowledge_atoms (id, video_id, slug, title, intent_cluster, awareness_stage, bluf_answer, actionable_steps_json, evidence_quote, start_sec, end_sec, speaker, ymyl_disclaimer_required, svg_template, svg_data_json, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(slug) DO UPDATE SET title = excluded.title, intent_cluster = excluded.intent_cluster, awareness_stage = excluded.awareness_stage, bluf_answer = excluded.bluf_answer, actionable_steps_json = excluded.actionable_steps_json, evidence_quote = excluded.evidence_quote, start_sec = excluded.start_sec, end_sec = excluded.end_sec, speaker = excluded.speaker, ymyl_disclaimer_required = excluded.ymyl_disclaimer_required, svg_template = excluded.svg_template, svg_data_json = excluded.svg_data_json, updated_at = excluded.updated_at',
       )
       .bind(
         id,
@@ -164,6 +170,7 @@ export class KnowledgeRepository {
         ymylFlag,
         input.svgTemplate ?? null,
         input.svgData ? JSON.stringify(input.svgData) : null,
+        status,
         now,
         now,
       )
@@ -185,6 +192,9 @@ export class KnowledgeRepository {
       ymylDisclaimerRequired: ymylFlag === 1,
       svgTemplate: input.svgTemplate ?? null,
       svgData: input.svgData ?? null,
+      status,
+      reviewedAt: null,
+      reviewerEmail: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -193,34 +203,34 @@ export class KnowledgeRepository {
   async listAtoms(options?: {
     videoId?: string;
     intentCluster?: IntentCluster;
+    status?: AtomStatus | 'all';
     limit?: number;
   }): Promise<KnowledgeAtom[]> {
     const limit = Math.min(Math.max(options?.limit ?? 50, 1), 200);
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+
     if (options?.videoId) {
-      const result = await this.db
-        .prepare(
-          'SELECT id, video_id, slug, title, intent_cluster, awareness_stage, bluf_answer, actionable_steps_json, evidence_quote, start_sec, end_sec, speaker, ymyl_disclaimer_required, svg_template, svg_data_json, created_at, updated_at FROM knowledge_atoms WHERE video_id = ? ORDER BY start_sec ASC, updated_at DESC LIMIT ?',
-        )
-        .bind(options.videoId, limit)
-        .all<KnowledgeAtomRow>();
-      return (result.results ?? []).map(mapAtomRow);
+      clauses.push('video_id = ?');
+      params.push(options.videoId);
+    }
+    if (options?.intentCluster) {
+      clauses.push('intent_cluster = ?');
+      params.push(options.intentCluster);
+    }
+    if (options?.status && options.status !== 'all') {
+      clauses.push('status = ?');
+      params.push(options.status);
     }
 
-    if (options?.intentCluster) {
-      const result = await this.db
-        .prepare(
-          'SELECT id, video_id, slug, title, intent_cluster, awareness_stage, bluf_answer, actionable_steps_json, evidence_quote, start_sec, end_sec, speaker, ymyl_disclaimer_required, svg_template, svg_data_json, created_at, updated_at FROM knowledge_atoms WHERE intent_cluster = ? ORDER BY updated_at DESC LIMIT ?',
-        )
-        .bind(options.intentCluster, limit)
-        .all<KnowledgeAtomRow>();
-      return (result.results ?? []).map(mapAtomRow);
-    }
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')} ` : '';
+    const orderSql = options?.videoId ? 'ORDER BY start_sec ASC, updated_at DESC' : 'ORDER BY updated_at DESC';
+    const sql = `SELECT ${ATOM_SELECT_COLUMNS} FROM knowledge_atoms ${whereSql}${orderSql} LIMIT ?`;
+    params.push(limit);
 
     const result = await this.db
-      .prepare(
-        'SELECT id, video_id, slug, title, intent_cluster, awareness_stage, bluf_answer, actionable_steps_json, evidence_quote, start_sec, end_sec, speaker, ymyl_disclaimer_required, svg_template, svg_data_json, created_at, updated_at FROM knowledge_atoms ORDER BY updated_at DESC LIMIT ?',
-      )
-      .bind(limit)
+      .prepare(sql)
+      .bind(...params)
       .all<KnowledgeAtomRow>();
     return (result.results ?? []).map(mapAtomRow);
   }

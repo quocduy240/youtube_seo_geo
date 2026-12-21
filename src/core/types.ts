@@ -80,6 +80,7 @@ export interface Env {
   AI_DAILY_LIMIT?: string;
   AI_HOURLY_LIMIT?: string;
   GEMINI_MODEL?: string;
+  WEBHOOK_SIGNING_SECRET?: string;
 }
 
 /**

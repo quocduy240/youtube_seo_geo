@@ -15,7 +15,7 @@ const FORBIDDEN_CLAIM_REPLACEMENTS: Array<{ pattern: RegExp; replacement: string
     replacement: 'hỗ trợ dinh dưỡng lành mạnh (không thay thế điều trị y khoa)',
   },
   {
-    pattern: /(?<![\p{L}\p{N}])chữa\s*dứt\s*điểm(?![\p{L}\p{N}])/giu,
+    pattern: /(?<![\p{L}\p{N}])(?:chữa|trị)\s*dứt\s*điểm(?![\p{L}\p{N}])/giu,
     replacement: 'hỗ trợ cân bằng và giảm triệu chứng',
   },
   {

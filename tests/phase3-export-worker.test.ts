@@ -9,7 +9,7 @@ import {
 import type { Env } from '../src/core/types';
 import { RunExportUseCase } from '../src/modules/export/application/run-export.usecase';
 import { D1VideoRepository } from '../src/modules/knowledge/infrastructure/d1-video.repo';
-import { createWorkerApp } from '../src/worker';
+import { createWorkerApp } from '../src/worker/app';
 import { createLocalCloudflareBindings } from '../src/worker/preview-store';
 
 function createTestEnv(options?: { startEmptySchema?: boolean }): Env {
@@ -45,7 +45,7 @@ test('Strategy Pattern Export Engine produces valid outputs across all 7 formats
   const kvBulk = await useCase.execute({ format: 'kv_bulk' });
   const parsedKv = JSON.parse(kvBulk.content) as Array<{ key: string; value: string }>;
   assert.equal(parsedKv.length, 4);
-  assert.match(parsedKv[0].key, /^v2:video:seo:/);
+  assert.match(parsedKv[0].key, /^v3:video:seo:/);
 
   const llms = await useCase.execute({ format: 'geo_llms_txt', includeFullContent: true });
   assert.match(llms.content, /# YT-SEO & GEO Knowledge Engine/);

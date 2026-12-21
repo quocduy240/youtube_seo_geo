@@ -1,5 +1,8 @@
 import { Hono, type Context } from 'hono';
-import { requireAdminAuth } from '../../core/auth.middleware';
+import {
+  requireAdminAuth,
+  resolveAuthenticatedAdmin,
+} from '../../core/auth.middleware';
 import {
   DEFAULT_AI_DAILY_LIMIT,
   DEFAULT_PUBLIC_SITE_URL,
@@ -8,6 +11,7 @@ import {
 import { createEdgeCachedResponse, matchEdgeCache, purgeEdgeCachePaths } from '../../core/edge-cache';
 import { ValidationError } from '../../core/errors';
 import type {
+  AtomStatus,
   AwarenessStage,
   EntityType,
   IntentCluster,
@@ -21,6 +25,7 @@ import {
 import { KvBulkKnowledgeStrategy } from '../../modules/export/kvBulkStrategy';
 import { SatelliteBriefMdStrategy } from '../../modules/export/satelliteBriefMdStrategy';
 import { SqlD1KnowledgeStrategy } from '../../modules/export/sqlD1Strategy';
+import { VideoScriptJsonStrategy } from '../../modules/export/videoScriptStrategy';
 import {
   buildGeoSchemaGraph,
   buildKnowledgeGraphLlmsSection,
@@ -56,6 +61,7 @@ export function createKnowledgeExportRegistry(): KnowledgeExportRegistry {
     new SqlD1KnowledgeStrategy(),
     new KvBulkKnowledgeStrategy(),
     new SatelliteBriefMdStrategy(),
+    new VideoScriptJsonStrategy(),
   ]);
 }
 
@@ -74,6 +80,20 @@ export function registerKnowledgeGraphRoutes(
   const adminGuard = requireAdminAuth({
     customTokenVerifier: options?.customTokenVerifier,
   });
+
+  const canIncludeDrafts = async (c: Context<WorkerBindings>): Promise<boolean> => {
+    if (c.req.query('includeDraft') !== '1') {
+      return false;
+    }
+    try {
+      await resolveAuthenticatedAdmin(c.req.raw, c.env, {
+        customTokenVerifier: options?.customTokenVerifier,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   app.get('/api/v1/entities', async (c) => {
     const edgeHit = await matchEdgeCache(c.req.raw);
@@ -99,9 +119,14 @@ export function registerKnowledgeGraphRoutes(
 
     const videoId = c.req.query('videoId')?.trim() || undefined;
     const intentCluster = (c.req.query('intent')?.trim() || undefined) as IntentCluster | undefined;
+    const rawStatus = c.req.query('status')?.trim();
+    const status: AtomStatus | 'all' | undefined =
+      rawStatus === 'draft' || rawStatus === 'approved' || rawStatus === 'archived'
+        ? rawStatus
+        : undefined;
     const limit = Number.parseInt(c.req.query('limit') ?? '50', 10) || 50;
     const repo = new KnowledgeRepository(c.env.DB);
-    const items = await repo.listAtoms({ videoId, intentCluster, limit });
+    const items = await repo.listAtoms({ videoId, intentCluster, status, limit });
 
     return createEdgeCachedResponse({
       request: c.req.raw,
@@ -130,14 +155,17 @@ export function registerKnowledgeGraphRoutes(
   });
 
   app.get('/api/v1/knowledge/schema', async (c) => {
-    const edgeHit = await matchEdgeCache(c.req.raw);
-    if (edgeHit) return edgeHit;
+    const includeDrafts = await canIncludeDrafts(c);
+    if (!includeDrafts) {
+      const edgeHit = await matchEdgeCache(c.req.raw);
+      if (edgeHit) return edgeHit;
+    }
 
     const repo = new KnowledgeRepository(c.env.DB);
     const videoRepo = new D1VideoRepository(c.env.DB);
     const [entities, atoms, briefs, videos] = await Promise.all([
       repo.listEntities({ limit: 50 }),
-      repo.listAtoms({ limit: 50 }),
+      repo.listAtoms({ status: includeDrafts ? 'all' : 'approved', limit: 50 }),
       repo.listSatelliteBriefs(10),
       videoRepo.listAllForGeo(20),
     ]);
@@ -150,6 +178,10 @@ export function registerKnowledgeGraphRoutes(
       brief: briefs[0] ?? null,
     });
 
+    if (includeDrafts) {
+      return c.json({ ok: true, data: graph });
+    }
+
     return createEdgeCachedResponse({
       request: c.req.raw,
       body: JSON.stringify({ ok: true, data: graph }),
@@ -160,14 +192,17 @@ export function registerKnowledgeGraphRoutes(
   });
 
   app.get('/api/v1/knowledge/llms', async (c) => {
-    const edgeHit = await matchEdgeCache(c.req.raw);
-    if (edgeHit) return edgeHit;
+    const includeDrafts = await canIncludeDrafts(c);
+    if (!includeDrafts) {
+      const edgeHit = await matchEdgeCache(c.req.raw);
+      if (edgeHit) return edgeHit;
+    }
 
     const detailed = c.req.query('full') === '1';
     const repo = new KnowledgeRepository(c.env.DB);
     const [entities, atoms, briefs] = await Promise.all([
       repo.listEntities({ limit: 100 }),
-      repo.listAtoms({ limit: 100 }),
+      repo.listAtoms({ status: includeDrafts ? 'all' : 'approved', limit: 100 }),
       repo.listSatelliteBriefs(20),
     ]);
     const siteUrl = resolveSiteUrl(c.env.PUBLIC_SITE_URL, c.req.url);
@@ -178,6 +213,13 @@ export function registerKnowledgeGraphRoutes(
       briefs,
       detailed,
     });
+
+    if (includeDrafts) {
+      return new Response(text, {
+        status: 200,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
 
     return createEdgeCachedResponse({
       request: c.req.raw,
@@ -425,7 +467,7 @@ export function registerKnowledgeGraphRoutes(
     const strategy = satelliteExports.get(format);
     if (!strategy) {
       throw new ValidationError(
-        `Định dạng export vệ tinh không hỗ trợ: ${String(format)}. Chọn sql_d1, kv_bulk hoặc satellite_md.`,
+        `Định dạng export vệ tinh không hỗ trợ: ${String(format)}. Chọn sql_d1, kv_bulk, satellite_md hoặc video_script_json.`,
       );
     }
 

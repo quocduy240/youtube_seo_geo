@@ -20,7 +20,7 @@ export const DEFAULT_PUBLIC_SITE_URL = 'https://ytgeo.duyvo.win' as const;
 /**
  * Cache key version prefix. Bump whenever cached payload schemas change.
  */
-export const CACHE_VERSION = 'v2' as const;
+export const CACHE_VERSION = 'v3' as const;
 
 /**
  * Default Gemini model identifier used for server-side SEO/GEO enrichment.
@@ -257,4 +257,6 @@ export const buildR2Key = {
     `transcripts/${sanitizeStorageSegment(videoId)}.txt`,
   exportArtifact: (jobId: string, extension: string): string =>
     `exports/${sanitizeStorageSegment(jobId)}.${sanitizeStorageSegment(extension)}`,
+  ogPng: (templateId: string, hash: string): string =>
+    `og/${sanitizeStorageSegment(templateId)}-${sanitizeStorageSegment(hash)}.png`,
 } as const;

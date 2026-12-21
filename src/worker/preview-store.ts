@@ -29,6 +29,8 @@ interface StoredVideoRow {
   schema_json_ld: string | null;
   r2_raw_key: string | null;
   r2_transcript_key: string | null;
+  transcript_source?: string | null;
+  needs_enrich?: number;
   created_at: string;
   updated_at: string;
 }
@@ -250,6 +252,8 @@ function createSeedVideos(siteUrl: string): StoredVideoRow[] {
       schema_json_ld: JSON.stringify(schemaJsonLd),
       r2_raw_key: `raw/${item.channel_id}/${item.id}.json`,
       r2_transcript_key: `transcripts/${item.id}.txt`,
+      transcript_source: 'auto',
+      needs_enrich: 0,
       created_at: item.published_at,
       updated_at: item.published_at,
     };
@@ -287,6 +291,7 @@ export function createLocalCloudflareBindings(options?: {
           'knowledge_atoms',
           'content_entity_links',
           'satellite_briefs',
+          'satellite_targets',
         ],
   );
 
@@ -448,6 +453,14 @@ export function createLocalCloudflareBindings(options?: {
           }
           if (sql.includes('FROM videos')) {
             assertTableExists('videos');
+            if (sql.includes('WHERE needs_enrich = 1')) {
+              const limit = Number(params[0] ?? 5);
+              const pending = Array.from(videos.values())
+                .filter((row) => Number(row.needs_enrich ?? 0) === 1)
+                .sort((a, b) => a.updated_at.localeCompare(b.updated_at))
+                .slice(0, limit);
+              return { results: pending as unknown as T[] };
+            }
             const hasOffset = sql.includes('LIMIT ? OFFSET ?');
             const filterParams = hasOffset
               ? params.slice(0, -2)
@@ -501,8 +514,30 @@ export function createLocalCloudflareBindings(options?: {
           if (/^CREATE\s+(?:INDEX|TRIGGER)\s+IF\s+NOT\s+EXISTS/i.test(trimmedSql)) {
             return { success: true, meta: { changes: 0 } };
           }
+          if (/^ALTER\s+TABLE\s+/i.test(trimmedSql)) {
+            return { success: true, meta: { changes: 0 } };
+          }
+          if (sql.startsWith('UPDATE videos SET r2_transcript_key = ?')) {
+            const target = videos.get(String(params[3]));
+            if (target) {
+              target.r2_transcript_key = String(params[0]);
+              target.transcript_source = String(params[1]);
+              target.needs_enrich = 1;
+              target.updated_at = String(params[2]);
+            }
+            return { success: true, meta: { changes: target ? 1 : 0 } };
+          }
+          if (sql.startsWith('UPDATE videos SET needs_enrich = 0')) {
+            const target = videos.get(String(params[1]));
+            if (target) {
+              target.needs_enrich = 0;
+              target.updated_at = String(params[0]);
+            }
+            return { success: true, meta: { changes: target ? 1 : 0 } };
+          }
           if (sql.startsWith('INSERT INTO videos')) {
             assertTableExists('videos');
+            const prev = videos.get(String(params[0]));
             const row: StoredVideoRow = {
               id: String(params[0]),
               channel_id: (params[1] as string | null) ?? null,
@@ -526,7 +561,9 @@ export function createLocalCloudflareBindings(options?: {
               schema_json_ld: (params[19] as string | null) ?? null,
               r2_raw_key: (params[20] as string | null) ?? null,
               r2_transcript_key: (params[21] as string | null) ?? null,
-              created_at: videos.get(String(params[0]))?.created_at ?? String(params[22]),
+              transcript_source: prev?.transcript_source ?? 'auto',
+              needs_enrich: prev?.needs_enrich ?? 0,
+              created_at: prev?.created_at ?? String(params[22]),
               updated_at: String(params[23]),
             };
             videos.set(row.id, row);
@@ -623,21 +660,45 @@ export function createLocalCloudflareBindings(options?: {
       });
 
       return {
-        bind: (...params: unknown[]) => executeStatement(params),
+        __sql: sql,
+        bind: (...params: unknown[]) => ({
+          __sql: sql,
+          ...executeStatement(params),
+        }),
         first: <T = Record<string, unknown>>() => executeStatement([]).first<T>(),
         all: <T = Record<string, unknown>>() => executeStatement([]).all<T>(),
         run: () => executeStatement([]).run(),
       };
     },
-    async batch(statements: Array<{ all: () => Promise<{ results: unknown[] }>; first?: () => Promise<unknown> }>) {
-      const output: Array<{ results: unknown[] }> = [];
+    async batch(
+      statements: Array<{
+        __sql?: string;
+        all: () => Promise<{ results: unknown[] }>;
+        first?: () => Promise<unknown>;
+        run?: () => Promise<{ success: boolean; meta: { changes: number } }>;
+      }>,
+    ) {
+      const output: Array<{ results: unknown[]; success?: boolean }> = [];
       for (const stmt of statements) {
-        const res = await stmt.all();
-        if (res.results.length === 0 && typeof stmt.first === 'function') {
-          const single = await stmt.first();
-          output.push({ results: single ? [single] : [] });
+        const trimmed = (stmt.__sql ?? '').trim().toUpperCase();
+        if (
+          (trimmed.startsWith('INSERT') ||
+            trimmed.startsWith('UPDATE') ||
+            trimmed.startsWith('DELETE') ||
+            trimmed.startsWith('CREATE') ||
+            trimmed.startsWith('ALTER')) &&
+          typeof stmt.run === 'function'
+        ) {
+          const ran = await stmt.run();
+          output.push({ results: [], success: ran.success });
         } else {
-          output.push(res);
+          const res = await stmt.all();
+          if (res.results.length === 0 && typeof stmt.first === 'function') {
+            const single = await stmt.first();
+            output.push({ results: single ? [single] : [] });
+          } else {
+            output.push(res);
+          }
         }
       }
       return output;
@@ -697,6 +758,9 @@ export function createLocalCloudflareBindings(options?: {
         },
         async text() {
           return new TextDecoder().decode(entry.data);
+        },
+        async arrayBuffer() {
+          return entry.data.slice().buffer;
         },
       };
     },

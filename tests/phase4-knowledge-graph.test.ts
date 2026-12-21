@@ -22,7 +22,7 @@ import {
   listSvgTemplates,
   renderSvgTemplate,
 } from '../src/modules/svg-renderer/templates';
-import { createWorkerApp } from '../src/worker';
+import { createWorkerApp } from '../src/worker/app';
 import { createLocalCloudflareBindings } from '../src/worker/preview-store';
 
 test('YMYL guard detects and neutralizes Vietnamese diacritic and NFD medical claims', () => {
@@ -158,8 +158,8 @@ test('KnowledgeRepository + GEO Schema Builder + Satellite Export Strategies com
     briefs,
   });
   const kvEntries = JSON.parse(kvArtifact.content) as Array<{ key: string; value: string }>;
-  assert.ok(kvEntries.some((entry) => entry.key === 'v2:knowledge:index'));
-  assert.ok(kvEntries.some((entry) => entry.key === 'v2:entity:bot-san-day'));
+  assert.ok(kvEntries.some((entry) => entry.key === 'v3:knowledge:index'));
+  assert.ok(kvEntries.some((entry) => entry.key === 'v3:entity:bot-san-day'));
 
   const mdArtifact = new SatelliteBriefMdStrategy().export({
     siteUrl: 'https://ytgeo.duyvo.win',

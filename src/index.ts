@@ -1,10 +1,19 @@
 /**
  * Master Knowledge Hub unified Cloudflare Worker entrypoint (`src/index.ts`).
- * Re-exports the modular Hono application factory and Cloudflare `fetch`, `scheduled`,
- * and `queue` handlers so deployments targeting either `src/worker.ts` or `src/index.ts`
- * run the exact same production pipeline on `https://ytgeo.duyvo.win`.
+ * Re-exports the modular Hono application factory, `KnowledgeHubService` RPC entrypoint,
+ * and Cloudflare `fetch`, `scheduled`, and `queue` handlers on `https://ytgeo.duyvo.win`.
  */
-import worker, { createWorkerApp, type CreateWorkerAppOptions } from './worker';
+import worker, {
+  createWorkerApp,
+  KnowledgeHubService,
+  runScheduledMaintenance,
+  type CreateWorkerAppOptions,
+} from './worker';
 
-export { createWorkerApp, type CreateWorkerAppOptions };
+export {
+  createWorkerApp,
+  KnowledgeHubService,
+  runScheduledMaintenance,
+  type CreateWorkerAppOptions,
+};
 export default worker;

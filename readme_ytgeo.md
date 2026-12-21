@@ -139,34 +139,38 @@ All DDL lives identically in `migrations/0001_initial_schema.sql`, `migrations/0
 3. **`videos`** — Indexed YouTube video knowledge records (`id`, `channel_id`, `slug`, `title`, `seo_title`, `meta_description`, `speaker`, `category`, `published_at`, `duration_iso`, `youtube_url`, `embed_url`, `thumbnail_url`, `tldr_summary`, `entities_json`, `timeline_json`, `key_takeaways_json`, `faq_json`, `keywords`, `schema_json_ld`, `r2_raw_key`, `r2_transcript_key`).
 4. **`videos_fts`** — `FTS5` virtual table (`tokenize='unicode61 remove_diacritics 2'`) kept synchronized with `videos` via `trg_videos_fts_ai`, `trg_videos_fts_ad`, `trg_videos_fts_au` for accent-insensitive Vietnamese search.
 5. **`entities`** — Canonical Knowledge Graph entities (`id`, `slug`, `canonical_name`, `entity_type`, `aliases_json`, `summary`, `attributes_json`).
-6. **`knowledge_atoms`** — Atomic BLUF knowledge units extracted from videos (`id`, `video_id`, `slug`, `title`, `intent_cluster`, `awareness_stage`, `bluf_answer`, `actionable_steps_json`, `evidence_quote`, `start_sec`, `end_sec`, `speaker`, `ymyl_disclaimer_required`, `svg_template`, `svg_data_json`).
+6. **`knowledge_atoms`** — Atomic BLUF knowledge units extracted from videos (`id`, `video_id`, `slug`, `title`, `intent_cluster`, `awareness_stage`, `bluf_answer`, `actionable_steps_json`, `evidence_quote`, `start_sec`, `end_sec`, `speaker`, `ymyl_disclaimer_required`, `svg_template`, `svg_data_json`, `status`, `reviewed_at`, `reviewer_email`).
 7. **`content_entity_links`** — Many-to-many semantic graph edges linking atoms to entities (`id`, `atom_id`, `entity_id`, `relation_type`, `confidence`, `UNIQUE(atom_id, entity_id, relation_type)`).
 8. **`satellite_briefs`** — Ready-to-publish SEO/GEO briefs targeting satellite domains (`id`, `slug`, `title`, `target_keyword`, `intent_cluster`, `bluf_summary`, `atom_ids_json`, `entity_ids_json`, `svg_template`, `markdown_content`, `schema_jsonld`, `status`).
+9. **`satellite_targets`** *(Phase 5)* — Satellite site routing & webhook push configuration (`id`, `site_name`, `domain`, `tone_profile`, `default_cta`, `webhook_url`, `active`).
 
 ---
 
-## 5. Complete HTTP API Surface
+## 5. Complete HTTP API Surface & Cloudflare RPC
 
-### A. Public Read, SSR, GEO & SVG Routes (Zero-LLM, Edge-Cached + Weak ETag)
+### A. Public Read, SSR, GEO, SVG & OpenGraph Routes (Zero-LLM, Edge-Cached + Weak ETag)
 
 | Method & Path | Content-Type | Purpose |
 | :--- | :--- | :--- |
 | `GET /api/health` | `application/json` | Service health & binding availability (`db`, `kv`, `r2`, `geminiConfigured`) |
 | `GET /api/auth/status` | `application/json` | Indicates whether `ADMIN_TOKEN` / CF Access is initialized |
-| `GET /api/v1/bootstrap` | `application/json` | Single-request initial SPA payload (< 50 KB summary projection, KV + Edge cached) |
+| `GET /api/v1/bootstrap` | `application/json` | Single-request initial SPA payload (< 50 KB summary projection, KV `v3:` + Edge cached) |
 | `GET /api/videos` | `application/json` | Paginated summary search (`?q=&category=&speaker=&page=&limit=`, FTS5 + KV IP rate limit on `?q=`) |
-| `GET /api/videos/:slug` | `application/json` | Full `VideoRecord` detail (KV + Edge cached) |
+| `GET /api/videos/:slug` | `application/json` | Full `VideoRecord` detail (KV `v3:` + Edge cached) |
 | `GET /video/:slug` | `text/html` | Edge-SSR SEO landing page with embedded `VideoObject` + `FAQPage` JSON-LD |
 | `GET /llms.txt` & `/llms-full.txt` | `text/plain` | AI Search knowledge directory (compact & detailed) |
 | `GET /sitemap.xml` & `/robots.txt` | `application/xml` / `text/plain` | Dynamic video sitemap & crawler directives (allows GPTBot, ClaudeBot, PerplexityBot, Google-Extended) |
 | `GET /api/files/:key` (`HEAD`) | Dynamic | Regex-validated R2 object proxy with `ETag` and immutable caching for `uploads/` |
 | `GET /api/v1/entities` | `application/json` | Lists canonical Knowledge Graph entities (`?type=&limit=`) |
-| `GET /api/v1/atoms` | `application/json` | Lists atomic knowledge units (`?videoId=&intent=&limit=`) |
+| `GET /api/v1/atoms` | `application/json` | Lists atomic knowledge units (`?videoId=&intent=&status=&limit=`) |
 | `GET /api/v1/briefs` | `application/json` | Lists satellite GEO briefs (`?limit=`) |
-| `GET /api/v1/knowledge/schema` | `application/json` | Combined Schema.org `@graph` (`Article` + `MedicalWebPage`, `VideoObject`, `FAQPage`, `DefinedTerm`) |
-| `GET /api/v1/knowledge/llms` | `text/plain` | Knowledge Graph GEO summary (`?full=1`) with mandatory `STANDARD_HEALTH_DISCLAIMER` |
+| `GET /api/v1/knowledge/schema` | `application/json` | Combined Schema.org `@graph` (`Article` + `MedicalWebPage`, `VideoObject`, `FAQPage`, `DefinedTerm`) — defaults to `status = 'approved'` (admin `?includeDraft=1` supported) |
+| `GET /api/v1/knowledge/llms` | `text/plain` | Knowledge Graph GEO summary (`?full=1`) with mandatory `STANDARD_HEALTH_DISCLAIMER` — defaults to `status = 'approved'` |
+| `GET /api/v1/knowledge/gap-matrix` | `application/json` | Zero-LLM Content Gap Heatmap (`Entity × 4 Awareness Stages`) computed via pure SQL `GROUP BY` |
+| `GET /api/v1/knowledge/coverage` | `application/json` | Zero-LLM 4-layer GEO Coverage Score (`Transcript`, `Approved Atom`, `Entity Link`, `SVG/OG`) + self-healing queue count |
 | `GET /api/v1/svg/templates` | `application/json` | Metadata for all 4 deterministic SVG infographic templates |
-| `GET /api/v1/svg/:templateId` | `image/svg+xml` | Deterministic XSS-safe Unicode-NFC SVG (`yin_yang_balance`, `habit_loop`, `remedy_protocol`, `comparison_matrix`) with `ETag`, `304`, `Cache-Control`, `X-Content-Type-Options: nosniff`. Supports `?title=&subtitle=&left=&right=&footer=&item=...` |
+| `GET /api/v1/svg/:templateId` | `image/svg+xml` | Deterministic XSS-safe Unicode-NFC SVG (`yin_yang_balance`, `habit_loop`, `remedy_protocol`, `comparison_matrix`) with `ETag`, `304`, `Cache-Control`, `X-Content-Type-Options: nosniff` |
+| `GET /api/v1/og/:templateId.png` | `image/png` | Deterministic `1200×630` OpenGraph PNG cached in R2 (`og/{templateId}-{hash}.png`) with `ETag`, `304`, `Cache-Control` |
 
 ### B. Admin-Only Routes (Locked to `quocduy240@gmail.com` via `requireAdminAuth`)
 
@@ -176,19 +180,30 @@ All DDL lives identically in `migrations/0001_initial_schema.sql`, `migrations/0
 | `POST /api/ingest` | Ingests YouTube channel/playlist/single URL (`enrichWithAi` optional, quota-gated) |
 | `POST /api/videos`, `PUT /api/videos/:id`, `DELETE /api/videos/:id` | Manual video knowledge CRUD + automatic KV/Edge cache invalidation |
 | `POST /api/videos/:id/enrich` | Runs Gemini SEO/GEO structured enrichment for one video (KV daily/hourly quota enforced) |
+| `POST /api/videos/:id/transcript` | Manual transcript upload (`.srt`/`.vtt`/`.txt`, `<= 5 MB`, NFC) stored in R2 `transcripts/{id}.txt` and flagged `needs_enrich = 1` |
+| `PATCH /api/v1/atoms/:id/status` | YMYL editorial review transition (`draft` → `approved` → `archived`) recording `reviewer_email` & `reviewed_at` |
+| `POST /api/v1/entities/merge` | Atomic entity deduplication via `db.batch()` (migrates `content_entity_links`, `satellite_briefs`, merges aliases, deletes source) |
+| `GET/POST /api/v1/targets`, `DELETE /api/v1/targets/:id` | Satellite targets CRUD with SSRF-safe HTTPS webhook URL validation |
+| `POST /api/v1/briefs/:id/push` | Pushes a Satellite Brief to a configured HTTPS webhook signed with `X-YTGEO-Signature` (Web Crypto HMAC-SHA256) |
 | `POST /api/export` | Video Export Engine (`json`, `d1_sql`, `kv_bulk`, `geo_llms_txt`, `ai_jsonl`, `blog_md`, `analytics_csv`) + optional R2 archival |
 | `POST /api/upload` | Validated file upload to R2 (`<= 10 MB`, allowlisted extensions) |
 | `POST /api/v1/entities` | Upsert canonical entity (YMYL-sanitized) |
 | `POST /api/v1/atoms` | Upsert Knowledge Atom + link entities (YMYL-sanitized) |
-| `POST /api/v1/knowledge/extract` | Extracts Entities & Knowledge Atoms from video text (deterministic by default; optional `useAi: true` via `@google/genai` `'gemini-helium'` with `AI_DAILY_LIMIT`) |
-| `POST /api/v1/export/satellite` | Satellite Export Engine (`satellite_md`, `sql_d1`, `kv_bulk`) |
+| `POST /api/v1/knowledge/extract` | Extracts Entities & Knowledge Atoms from video text (deterministic by default; optional `useAi: true` via `@google/genai` with `AI_DAILY_LIMIT`) |
+| `POST /api/v1/export/satellite` | Satellite Export Engine (`satellite_md` with auto internal links, `sql_d1`, `kv_bulk` `v3:`, `video_script_json` 60s short video script) |
+
+### C. Cloudflare Workers Service Binding RPC (`KnowledgeHubService`)
+Exported from `src/worker.ts` (`extends WorkerEntrypoint<Env>`) for zero-latency internal RPC from satellite Workers on the same Cloudflare account:
+- `getApprovedBriefs(targetSite, limit?)`
+- `getEntityGraph(entitySlug)`
+- `getGeoLlmsSummary()`
 
 ---
 
 ## 6. Local Development vs. Production Deployment
 
 ### Local Development (AI Studio / Node.js)
-- `server.ts` starts an Express server on **port 3000** that mounts the exact same `createWorkerApp()` Hono instance using in-memory `createLocalCloudflareBindings()` (`src/worker/preview-store.ts` + `src/worker/preview-knowledge-store.ts`) alongside `vite.middlewares`.
+- `server.ts` starts an Express server on **port 3000** that mounts the exact same `createWorkerApp()` Hono instance (`src/worker/app.ts`) using in-memory `createLocalCloudflareBindings()` (`src/worker/preview-store.ts` + `src/worker/preview-knowledge-store.ts`) alongside `vite.middlewares`.
 - In local preview when `ADMIN_TOKEN` is unset, `server.ts` provides a one-time `/api/auth/setup` route backed by an in-memory scrypt hash so the UI can be tested without hardcoding secrets.
 - `vite.config.ts` automatically removes `dist/assets/aistudio/` during `vite build` so internal design specs in `public/assets/aistudio/` are never served on Cloudflare Static Assets.
 
@@ -203,11 +218,12 @@ npm test
 # 3. Build frontend static assets into ./dist
 npm run build
 
-# 4. Apply D1 migrations to remote ytseogep-db
+# 4. Apply D1 migrations (0001 -> 0003) to remote ytseogep-db
 npx wrangler d1 migrations apply ytseogep-db --remote
 
 # 5. Provision production secrets (one-time per environment)
 npx wrangler secret put ADMIN_TOKEN
+npx wrangler secret put WEBHOOK_SIGNING_SECRET
 npx wrangler secret put GEMINI_API_KEY
 npx wrangler secret put YOUTUBE_API_KEY   # optional
 npx wrangler secret put CF_ACCESS_AUD     # optional when Cloudflare Access is enabled
@@ -230,6 +246,6 @@ On push to `main`, GitHub Actions runs:
 ## 7. Guidance for AI Agents Modifying This Repo
 
 1. **Before adding a new export format:** Implement `ExportStrategy` (`src/modules/export/domain/export.strategy.ts`) for video exports or `KnowledgeExportStrategy` (`src/modules/export/exportStrategy.ts`) for Knowledge Graph satellite exports, then register it in the corresponding registry.
-2. **Before changing any D1 table:** Add a new sequential migration in `migrations/0003_*.sql` (no `--`, no `WITH`), mirror the DDL in `schema.sql` and `src/core/d1-schema.ts`, and update `src/worker/preview-store.ts` / `preview-knowledge-store.ts` so tests and local preview stay in sync.
-3. **Before touching KV cache structures:** Bump the cache version prefix in `src/core/config.ts` (`v2:` -> `v3:`) to prevent stale payload deserialization at the edge.
+2. **Before changing any D1 table:** Add a new sequential migration in `migrations/0004_*.sql` (no `--`, no `WITH`), mirror the DDL in `schema.sql` and `src/core/d1-schema.ts`, and update `src/worker/preview-store.ts` / `preview-knowledge-store.ts` so tests and local preview stay in sync.
+3. **Before touching KV cache structures:** Bump `CACHE_VERSION` in `src/core/config.ts` (`v3` -> `v4`) to prevent stale payload deserialization at the edge.
 4. **Before finishing any change:** Always run `npm run lint && npm test && npm run build` and verify zero `--`/`WITH` in SQL files and zero Node.js built-ins inside Worker runtime imports.

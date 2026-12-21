@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS videos (
     schema_json_ld TEXT,
     r2_raw_key TEXT,
     r2_transcript_key TEXT,
+    transcript_source TEXT DEFAULT 'auto',
+    needs_enrich INTEGER DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (channel_id) REFERENCES channels(id) ON DELETE SET NULL
@@ -58,6 +60,7 @@ CREATE INDEX IF NOT EXISTS idx_videos_speaker ON videos(speaker);
 CREATE INDEX IF NOT EXISTS idx_videos_category ON videos(category);
 CREATE INDEX IF NOT EXISTS idx_videos_published_at ON videos(published_at DESC);
 CREATE INDEX IF NOT EXISTS idx_videos_created_at ON videos(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_videos_needs_enrich ON videos(needs_enrich);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS videos_fts USING fts5(
     id UNINDEXED,
@@ -126,6 +129,9 @@ CREATE TABLE IF NOT EXISTS knowledge_atoms (
     ymyl_disclaimer_required INTEGER NOT NULL DEFAULT 1,
     svg_template TEXT,
     svg_data_json TEXT,
+    status TEXT DEFAULT 'draft',
+    reviewed_at TEXT,
+    reviewer_email TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -133,6 +139,7 @@ CREATE TABLE IF NOT EXISTS knowledge_atoms (
 CREATE INDEX IF NOT EXISTS idx_atoms_video ON knowledge_atoms(video_id);
 CREATE INDEX IF NOT EXISTS idx_atoms_intent ON knowledge_atoms(intent_cluster);
 CREATE INDEX IF NOT EXISTS idx_atoms_stage ON knowledge_atoms(awareness_stage);
+CREATE INDEX IF NOT EXISTS idx_atoms_status ON knowledge_atoms(status);
 
 CREATE TABLE IF NOT EXISTS content_entity_links (
     id TEXT PRIMARY KEY,
@@ -166,3 +173,17 @@ CREATE TABLE IF NOT EXISTS satellite_briefs (
 
 CREATE INDEX IF NOT EXISTS idx_briefs_slug ON satellite_briefs(slug);
 CREATE INDEX IF NOT EXISTS idx_briefs_status ON satellite_briefs(status);
+
+CREATE TABLE IF NOT EXISTS satellite_targets (
+    id TEXT PRIMARY KEY,
+    site_name TEXT NOT NULL,
+    domain TEXT UNIQUE NOT NULL,
+    tone_profile TEXT DEFAULT 'giao-duc-am-ap',
+    default_cta TEXT,
+    webhook_url TEXT,
+    active INTEGER DEFAULT 1,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_targets_active ON satellite_targets(active);

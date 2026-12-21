@@ -8,7 +8,7 @@ import {
   DEFAULT_PUBLIC_SITE_URL,
 } from './src/core/config';
 import type { Env } from './src/core/types';
-import { createWorkerApp } from './src/worker';
+import { createWorkerApp } from './src/worker/app';
 import { createLocalCloudflareBindings } from './src/worker/preview-store';
 
 const PORT = Number(process.env.PORT ?? 3000);
@@ -59,6 +59,7 @@ async function startServer() {
     KV: localBindings.KV,
     R2: localBindings.R2,
     ADMIN_TOKEN: process.env.ADMIN_TOKEN,
+    WEBHOOK_SIGNING_SECRET: process.env.WEBHOOK_SIGNING_SECRET,
     GEMINI_API_KEY: process.env.GEMINI_API_KEY,
     YOUTUBE_API_KEY: process.env.YOUTUBE_API_KEY,
     ALLOWED_ADMIN_EMAIL: process.env.ALLOWED_ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL,
