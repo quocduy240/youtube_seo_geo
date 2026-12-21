@@ -23,6 +23,8 @@ import {
 import { R2RawStorageRepository } from '../../modules/ingest/infrastructure/r2-raw.repo';
 import { YouTubeFetcher } from '../../modules/ingest/infrastructure/youtube.fetcher';
 import { D1VideoRepository } from '../../modules/knowledge/infrastructure/d1-video.repo';
+import { GeminiAtomExtractor } from '../../modules/knowledge/infrastructure/geminiAtomExtractor';
+import { KnowledgeRepository } from '../../modules/knowledge/infrastructure/knowledgeRepository';
 import { KVVideoCache } from '../../modules/knowledge/infrastructure/kv-video.cache';
 import {
   buildVideoJsonLd,
@@ -118,6 +120,13 @@ export function registerAdminRoutes(
       videoRepo: new D1VideoRepository(c.env.DB),
       cache: new KVVideoCache(kv),
       aiEnricher,
+      knowledgeRepo: new KnowledgeRepository(c.env.DB),
+      atomExtractor: new GeminiAtomExtractor({
+        apiKey: c.env.GEMINI_API_KEY,
+        kv,
+        dailyLimit: Number(c.env.AI_DAILY_LIMIT ?? DEFAULT_AI_DAILY_LIMIT),
+        model: c.env.GEMINI_MODEL,
+      }),
       siteUrl,
     });
 
@@ -168,6 +177,19 @@ export function registerAdminRoutes(
       siteUrl,
     );
 
+    const r2 = resolveR2Binding(c.env);
+    const publishedAt = data.publishedAt ?? new Date().toISOString();
+    const r2RawKey = r2
+      ? await new R2RawStorageRepository(r2)
+          .saveRawVideo('manual', videoId, {
+            videoId, channelId: null, channelName: data.speaker ?? null, title: data.title,
+            description: metaDescription, publishedAt, durationIso: data.durationIso ?? null,
+            youtubeUrl: data.youtubeUrl, embedUrl, thumbnailUrl, tags: data.keywords,
+            transcriptText: null, source: 'youtube_oembed', fetchedAt: new Date().toISOString(),
+          })
+          .catch(() => null)
+      : null;
+
     const repo = new D1VideoRepository(c.env.DB);
     const saved = await repo.upsert({
       id: videoId,
@@ -190,7 +212,7 @@ export function registerAdminRoutes(
       faq: data.faq,
       keywords: data.keywords,
       schemaJsonLd,
-      r2RawKey: null,
+      r2RawKey,
       r2TranscriptKey: null,
     });
 

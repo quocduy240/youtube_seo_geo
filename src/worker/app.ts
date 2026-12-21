@@ -24,6 +24,7 @@ import { KnowledgeCompilerRepository } from '../modules/knowledge/infrastructure
 import { KnowledgeRepository } from '../modules/knowledge/infrastructure/knowledgeRepository';
 import { KVVideoCache } from '../modules/knowledge/infrastructure/kv-video.cache';
 import { registerAdminRoutes } from './routes/admin.routes';
+import { registerCloudSyncRoutes, warmCloudflareKvCache } from './routes/cloud-sync.routes';
 import { registerKnowledgeCompilerRoutes } from './routes/knowledge-compiler.routes';
 import { registerKnowledgeGraphRoutes } from './routes/knowledge-graph.routes';
 import { registerPublicRoutes } from './routes/public.routes';
@@ -122,6 +123,7 @@ export function createWorkerApp(
   registerPublicRoutes(app, { isAuthInitialized: options?.isAuthInitialized });
   registerKnowledgeGraphRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
   registerKnowledgeCompilerRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
+  registerCloudSyncRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
   registerAdminRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
 
   app.all('/api/*', (c) => {
@@ -199,6 +201,11 @@ export async function runScheduledMaintenance(
       entityIdBySlug.set(savedEntity.slug, savedEntity.id);
     }
 
+    const pendingLinks: Array<{
+      atomId: string;
+      entityId: string;
+      relationType: (typeof extraction.atoms)[number]['relatedEntitySlugs'][number]['relationType'];
+    }> = [];
     for (const atomDraft of extraction.atoms) {
       const savedAtom = await knowledgeRepo.upsertKnowledgeAtom({
         videoId: video.id,
@@ -218,14 +225,11 @@ export async function runScheduledMaintenance(
       for (const rel of atomDraft.relatedEntitySlugs) {
         const entityId = entityIdBySlug.get(rel.slug);
         if (entityId) {
-          await knowledgeRepo.linkAtomEntity({
-            atomId: savedAtom.id,
-            entityId,
-            relationType: rel.relationType,
-          });
+          pendingLinks.push({ atomId: savedAtom.id, entityId, relationType: rel.relationType });
         }
       }
     }
+    await knowledgeRepo.linkAtomEntitiesBatch(pendingLinks);
 
     await compilerRepo.markVideoEnriched(video.id);
     enrichedCount += 1;
@@ -243,6 +247,8 @@ export async function runScheduledMaintenance(
       channelRepo,
       videoRepo: new D1VideoRepository(env.DB),
       cache: new KVVideoCache(kv),
+      knowledgeRepo,
+      atomExtractor: extractor,
       siteUrl: env.PUBLIC_SITE_URL ?? DEFAULT_PUBLIC_SITE_URL,
     });
 
@@ -255,8 +261,9 @@ export async function runScheduledMaintenance(
   }
 
   if (enrichedCount > 0 || syncedChannels > 0) {
-    await new KVVideoCache(kv).invalidateGeoCaches().catch(() => undefined);
     const siteUrl = env.PUBLIC_SITE_URL ?? DEFAULT_PUBLIC_SITE_URL;
+    await new KVVideoCache(kv).invalidateGeoCaches().catch(() => undefined);
+    await warmCloudflareKvCache(env, siteUrl).catch(() => undefined);
     purgeEdgeCachePaths(
       siteUrl,
       [

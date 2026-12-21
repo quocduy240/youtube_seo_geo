@@ -51,6 +51,7 @@ export const CACHE_TTL_SECONDS = {
   llmsTxt: 1800,
   sitemapXml: 1800,
   jobStatus: 300,
+  knowledgeGraph: 600,
 } as const;
 
 /**
@@ -241,6 +242,11 @@ export const buildKvKey = {
   llmsTxt: (full = false): string =>
     `${CACHE_VERSION}:geo:${full ? 'llms-full-txt' : 'llms-txt'}`,
   sitemapXml: (): string => `${CACHE_VERSION}:geo:sitemap-xml`,
+  kgSchema: (): string => `${CACHE_VERSION}:kg:schema`,
+  kgLlms: (full = false): string =>
+    `${CACHE_VERSION}:kg:${full ? 'llms-full' : 'llms-compact'}`,
+  kgGapMatrix: (): string => `${CACHE_VERSION}:kg:gap-matrix`,
+  kgCoverage: (): string => `${CACHE_VERSION}:kg:coverage`,
   jobStatus: (jobId: string): string =>
     `${CACHE_VERSION}:job:status:${sanitizeStorageSegment(jobId)}`,
   rateLimit: (scope: string, identifier: string): string =>
@@ -259,4 +265,6 @@ export const buildR2Key = {
     `exports/${sanitizeStorageSegment(jobId)}.${sanitizeStorageSegment(extension)}`,
   ogPng: (templateId: string, hash: string): string =>
     `og/${sanitizeStorageSegment(templateId)}-${sanitizeStorageSegment(hash)}.png`,
+  backup: (snapshotId: string): string =>
+    `backups/${sanitizeStorageSegment(snapshotId)}.json`,
 } as const;

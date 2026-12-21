@@ -39,6 +39,7 @@ import {
   listSvgTemplates,
   renderSvgTemplate,
 } from '../../modules/svg-renderer/templates';
+import { serveKgWithKvL2 } from './kg-cache.helper';
 
 function resolveSiteUrl(envSiteUrl: string | undefined, requestUrl: string): string {
   if (envSiteUrl && envSiteUrl.trim()) {
@@ -156,77 +157,63 @@ export function registerKnowledgeGraphRoutes(
 
   app.get('/api/v1/knowledge/schema', async (c) => {
     const includeDrafts = await canIncludeDrafts(c);
-    if (!includeDrafts) {
-      const edgeHit = await matchEdgeCache(c.req.raw);
-      if (edgeHit) return edgeHit;
-    }
-
-    const repo = new KnowledgeRepository(c.env.DB);
-    const videoRepo = new D1VideoRepository(c.env.DB);
-    const [entities, atoms, briefs, videos] = await Promise.all([
-      repo.listEntities({ limit: 50 }),
-      repo.listAtoms({ status: includeDrafts ? 'all' : 'approved', limit: 50 }),
-      repo.listSatelliteBriefs(10),
-      videoRepo.listAllForGeo(20),
-    ]);
-    const siteUrl = resolveSiteUrl(c.env.PUBLIC_SITE_URL, c.req.url);
-    const graph = buildGeoSchemaGraph({
-      siteUrl,
-      videos,
-      entities,
-      atoms,
-      brief: briefs[0] ?? null,
-    });
+    const computeBody = async (): Promise<string> => {
+      const repo = new KnowledgeRepository(c.env.DB);
+      const videoRepo = new D1VideoRepository(c.env.DB);
+      const [entities, atoms, briefs, videos] = await Promise.all([
+        repo.listEntities({ limit: 50 }),
+        repo.listAtoms({ status: includeDrafts ? 'all' : 'approved', limit: 50 }),
+        repo.listSatelliteBriefs(10),
+        videoRepo.listAllForGeo(20),
+      ]);
+      const siteUrl = resolveSiteUrl(c.env.PUBLIC_SITE_URL, c.req.url);
+      const graph = buildGeoSchemaGraph({ siteUrl, videos, entities, atoms, brief: briefs[0] ?? null });
+      return JSON.stringify({ ok: true, data: graph });
+    };
 
     if (includeDrafts) {
-      return c.json({ ok: true, data: graph });
+      return new Response(await computeBody(), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
     }
 
-    return createEdgeCachedResponse({
-      request: c.req.raw,
-      body: JSON.stringify({ ok: true, data: graph }),
+    return serveKgWithKvL2({
+      c,
+      artifactKey: 'schema',
       contentType: 'application/json; charset=utf-8',
       cacheOptions: { browserTtlSeconds: 120, edgeTtlSeconds: 600, staleWhileRevalidateSeconds: 1800 },
-      ctx: getSafeCtx(c),
+      computeBody,
     });
   });
 
   app.get('/api/v1/knowledge/llms', async (c) => {
     const includeDrafts = await canIncludeDrafts(c);
-    if (!includeDrafts) {
-      const edgeHit = await matchEdgeCache(c.req.raw);
-      if (edgeHit) return edgeHit;
-    }
-
     const detailed = c.req.query('full') === '1';
-    const repo = new KnowledgeRepository(c.env.DB);
-    const [entities, atoms, briefs] = await Promise.all([
-      repo.listEntities({ limit: 100 }),
-      repo.listAtoms({ status: includeDrafts ? 'all' : 'approved', limit: 100 }),
-      repo.listSatelliteBriefs(20),
-    ]);
-    const siteUrl = resolveSiteUrl(c.env.PUBLIC_SITE_URL, c.req.url);
-    const text = buildKnowledgeGraphLlmsSection({
-      siteUrl,
-      entities,
-      atoms,
-      briefs,
-      detailed,
-    });
+    const computeBody = async (): Promise<string> => {
+      const repo = new KnowledgeRepository(c.env.DB);
+      const [entities, atoms, briefs] = await Promise.all([
+        repo.listEntities({ limit: 100 }),
+        repo.listAtoms({ status: includeDrafts ? 'all' : 'approved', limit: 100 }),
+        repo.listSatelliteBriefs(20),
+      ]);
+      const siteUrl = resolveSiteUrl(c.env.PUBLIC_SITE_URL, c.req.url);
+      return buildKnowledgeGraphLlmsSection({ siteUrl, entities, atoms, briefs, detailed });
+    };
 
     if (includeDrafts) {
-      return new Response(text, {
+      return new Response(await computeBody(), {
         status: 200,
         headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
       });
     }
 
-    return createEdgeCachedResponse({
-      request: c.req.raw,
-      body: text,
+    return serveKgWithKvL2({
+      c,
+      artifactKey: detailed ? 'llms_full' : 'llms_compact',
       contentType: 'text/plain; charset=utf-8',
       cacheOptions: { browserTtlSeconds: 180, edgeTtlSeconds: 900, staleWhileRevalidateSeconds: 1800 },
-      ctx: getSafeCtx(c),
+      computeBody,
     });
   });
 
@@ -302,9 +289,13 @@ export function registerKnowledgeGraphRoutes(
       attributes: body.attributes ?? {},
     });
 
+    const kv = resolveKvBinding(c.env);
+    if (kv) {
+      await new KVVideoCache(kv).invalidateGeoCaches().catch(() => undefined);
+    }
     purgeEdgeCachePaths(
       resolveSiteUrl(c.env.PUBLIC_SITE_URL, c.req.url),
-      ['/api/v1/entities', '/api/v1/knowledge/schema', '/api/v1/knowledge/llms'],
+      ['/api/v1/entities', '/api/v1/knowledge/schema', '/api/v1/knowledge/llms', '/api/v1/knowledge/gap-matrix', '/api/v1/knowledge/coverage'],
       getSafeCtx(c),
     );
     return c.json({ ok: true, data: created }, 201);
@@ -347,19 +338,19 @@ export function registerKnowledgeGraphRoutes(
       svgTemplate: body.svgTemplate ?? 'remedy_protocol',
     });
 
-    for (const entityId of body.entityIds ?? []) {
-      if (entityId.trim()) {
-        await repo.linkAtomEntity({
-          atomId: created.id,
-          entityId: entityId.trim(),
-          relationType: 'explains',
-        });
-      }
-    }
+    const batchLinks = (body.entityIds ?? [])
+      .map((id) => id.trim())
+      .filter(Boolean)
+      .map((entityId) => ({ atomId: created.id, entityId, relationType: 'explains' as const }));
+    await repo.linkAtomEntitiesBatch(batchLinks);
 
+    const kv = resolveKvBinding(c.env);
+    if (kv) {
+      await new KVVideoCache(kv).invalidateGeoCaches().catch(() => undefined);
+    }
     purgeEdgeCachePaths(
       resolveSiteUrl(c.env.PUBLIC_SITE_URL, c.req.url),
-      ['/api/v1/atoms', '/api/v1/knowledge/schema', '/api/v1/knowledge/llms'],
+      ['/api/v1/atoms', '/api/v1/knowledge/schema', '/api/v1/knowledge/llms', '/api/v1/knowledge/gap-matrix', '/api/v1/knowledge/coverage'],
       getSafeCtx(c),
     );
     return c.json({ ok: true, data: created }, 201);
@@ -410,6 +401,11 @@ export function registerKnowledgeGraphRoutes(
     }
 
     const savedAtoms = [];
+    const pendingLinks: Array<{
+      atomId: string;
+      entityId: string;
+      relationType: (typeof extraction.atoms)[number]['relatedEntitySlugs'][number]['relationType'];
+    }> = [];
     for (const atomDraft of extraction.atoms) {
       const atom = await repo.upsertKnowledgeAtom({
         videoId: body.videoId.trim(),
@@ -429,14 +425,11 @@ export function registerKnowledgeGraphRoutes(
       for (const rel of atomDraft.relatedEntitySlugs) {
         const entityId = entityIdBySlug.get(rel.slug);
         if (entityId) {
-          await repo.linkAtomEntity({
-            atomId: atom.id,
-            entityId,
-            relationType: rel.relationType,
-          });
+          pendingLinks.push({ atomId: atom.id, entityId, relationType: rel.relationType });
         }
       }
     }
+    await repo.linkAtomEntitiesBatch(pendingLinks);
 
     if (kv) {
       await new KVVideoCache(kv).invalidateGeoCaches().catch(() => undefined);

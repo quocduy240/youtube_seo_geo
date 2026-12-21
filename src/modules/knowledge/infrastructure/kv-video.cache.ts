@@ -91,12 +91,49 @@ export class KVVideoCache implements VideoCachePort {
     });
   }
 
+  public async getKgArtifact(
+    key: 'schema' | 'llms_compact' | 'llms_full' | 'gap_matrix' | 'coverage',
+  ): Promise<string | null> {
+    return this.kv.get(this.resolveKgKey(key));
+  }
+
+  public async setKgArtifact(
+    key: 'schema' | 'llms_compact' | 'llms_full' | 'gap_matrix' | 'coverage',
+    value: string,
+  ): Promise<void> {
+    await this.kv.put(this.resolveKgKey(key), value, {
+      expirationTtl: CACHE_TTL_SECONDS.knowledgeGraph,
+    });
+  }
+
+  private resolveKgKey(
+    key: 'schema' | 'llms_compact' | 'llms_full' | 'gap_matrix' | 'coverage',
+  ): string {
+    switch (key) {
+      case 'schema':
+        return buildKvKey.kgSchema();
+      case 'llms_compact':
+        return buildKvKey.kgLlms(false);
+      case 'llms_full':
+        return buildKvKey.kgLlms(true);
+      case 'gap_matrix':
+        return buildKvKey.kgGapMatrix();
+      case 'coverage':
+        return buildKvKey.kgCoverage();
+    }
+  }
+
   public async invalidateGeoCaches(): Promise<void> {
     await Promise.all([
       this.kv.delete(buildKvKey.bootstrap()),
       this.kv.delete(buildKvKey.llmsTxt(false)),
       this.kv.delete(buildKvKey.llmsTxt(true)),
       this.kv.delete(buildKvKey.sitemapXml()),
+      this.kv.delete(buildKvKey.kgSchema()),
+      this.kv.delete(buildKvKey.kgLlms(false)),
+      this.kv.delete(buildKvKey.kgLlms(true)),
+      this.kv.delete(buildKvKey.kgGapMatrix()),
+      this.kv.delete(buildKvKey.kgCoverage()),
     ]);
   }
 }

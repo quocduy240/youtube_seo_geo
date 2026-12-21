@@ -15,7 +15,9 @@
     "test": "tsx --test tests/*.test.ts",
     "db:init": "wrangler d1 execute ytseogep-db --remote --file=./schema.sql",
     "db:migrate:local": "wrangler d1 migrations apply ytseogep-db --local",
-    "db:migrate:remote": "wrangler d1 migrations apply ytseogep-db --remote"
+    "db:migrate:remote": "wrangler d1 migrations apply ytseogep-db --remote",
+    "cf:dev:remote": "wrangler dev --remote",
+    "cf:deploy": "npm run build && wrangler d1 migrations apply ytseogep-db --remote && wrangler deploy"
   },
   "dependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",

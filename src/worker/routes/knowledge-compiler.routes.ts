@@ -6,7 +6,7 @@ import {
   resolveKvBinding,
   resolveR2Binding,
 } from '../../core/config';
-import { createEdgeCachedResponse, matchEdgeCache, purgeEdgeCachePaths } from '../../core/edge-cache';
+import { purgeEdgeCachePaths } from '../../core/edge-cache';
 import { NotFoundError, ValidationError } from '../../core/errors';
 import type { AtomStatus, SvgTemplateId } from '../../core/geoTypes';
 import type { WorkerBindings, WorkerExecutionContext } from '../../core/types';
@@ -20,6 +20,7 @@ import {
 } from '../../modules/knowledge/infrastructure/webhookPush';
 import { renderDeterministicOgPng } from '../../modules/svg-renderer/ogPngEncoder';
 import { isValidSvgTemplateId } from '../../modules/svg-renderer/templates';
+import { serveKgWithKvL2 } from './kg-cache.helper';
 
 const MAX_TRANSCRIPT_BYTES = 5 * 1024 * 1024;
 const ALLOWED_TRANSCRIPT_EXT = /\.(srt|vtt|txt)$/i;
@@ -242,41 +243,37 @@ export function registerKnowledgeCompilerRoutes(
   });
 
   app.get('/api/v1/knowledge/gap-matrix', async (c) => {
-    const edgeHit = await matchEdgeCache(c.req.raw);
-    if (edgeHit) return edgeHit;
-
-    const compilerRepo = new KnowledgeCompilerRepository(c.env.DB);
-    const rows = await compilerRepo.getContentGapMatrix();
-
-    return createEdgeCachedResponse({
-      request: c.req.raw,
-      body: JSON.stringify({
-        ok: true,
-        data: rows,
-        meta: {
-          totalEntities: rows.length,
-          totalGapCells: rows.reduce((sum, row) => sum + row.missingStages.length, 0),
-        },
-      }),
+    return serveKgWithKvL2({
+      c,
+      artifactKey: 'gap_matrix',
       contentType: 'application/json; charset=utf-8',
       cacheOptions: { browserTtlSeconds: 60, edgeTtlSeconds: 300, staleWhileRevalidateSeconds: 900 },
-      ctx: getSafeCtx(c),
+      computeBody: async () => {
+        const compilerRepo = new KnowledgeCompilerRepository(c.env.DB);
+        const rows = await compilerRepo.getContentGapMatrix();
+        return JSON.stringify({
+          ok: true,
+          data: rows,
+          meta: {
+            totalEntities: rows.length,
+            totalGapCells: rows.reduce((sum, row) => sum + row.missingStages.length, 0),
+          },
+        });
+      },
     });
   });
 
   app.get('/api/v1/knowledge/coverage', async (c) => {
-    const edgeHit = await matchEdgeCache(c.req.raw);
-    if (edgeHit) return edgeHit;
-
-    const compilerRepo = new KnowledgeCompilerRepository(c.env.DB);
-    const report = await compilerRepo.getGeoCoverageReport();
-
-    return createEdgeCachedResponse({
-      request: c.req.raw,
-      body: JSON.stringify({ ok: true, data: report }),
+    return serveKgWithKvL2({
+      c,
+      artifactKey: 'coverage',
       contentType: 'application/json; charset=utf-8',
       cacheOptions: { browserTtlSeconds: 60, edgeTtlSeconds: 180, staleWhileRevalidateSeconds: 600 },
-      ctx: getSafeCtx(c),
+      computeBody: async () => {
+        const compilerRepo = new KnowledgeCompilerRepository(c.env.DB);
+        const report = await compilerRepo.getGeoCoverageReport();
+        return JSON.stringify({ ok: true, data: report });
+      },
     });
   });
 

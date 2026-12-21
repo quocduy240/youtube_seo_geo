@@ -468,6 +468,8 @@ export function registerPublicRoutes(
       headers.set('Content-Type', 'application/octet-stream');
     }
     headers.set('ETag', object.httpEtag);
+    headers.set('Accept-Ranges', 'bytes');
+    if (typeof object.size === 'number') headers.set('Content-Length', String(object.size));
     const isImmutableUpload = key.startsWith('uploads/');
     headers.set(
       'Cache-Control',

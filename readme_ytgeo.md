@@ -160,14 +160,14 @@ All DDL lives identically in `migrations/0001_initial_schema.sql`, `migrations/0
 | `GET /video/:slug` | `text/html` | Edge-SSR SEO landing page with embedded `VideoObject` + `FAQPage` JSON-LD |
 | `GET /llms.txt` & `/llms-full.txt` | `text/plain` | AI Search knowledge directory (compact & detailed) |
 | `GET /sitemap.xml` & `/robots.txt` | `application/xml` / `text/plain` | Dynamic video sitemap & crawler directives (allows GPTBot, ClaudeBot, PerplexityBot, Google-Extended) |
-| `GET /api/files/:key` (`HEAD`) | Dynamic | Regex-validated R2 object proxy with `ETag` and immutable caching for `uploads/` |
+| `GET /api/files/:key` (`HEAD`) | Dynamic | Regex-validated R2 object proxy with `ETag`, `Accept-Ranges: bytes`, `Content-Length`, and immutable caching for `uploads/` |
 | `GET /api/v1/entities` | `application/json` | Lists canonical Knowledge Graph entities (`?type=&limit=`) |
 | `GET /api/v1/atoms` | `application/json` | Lists atomic knowledge units (`?videoId=&intent=&status=&limit=`) |
 | `GET /api/v1/briefs` | `application/json` | Lists satellite GEO briefs (`?limit=`) |
-| `GET /api/v1/knowledge/schema` | `application/json` | Combined Schema.org `@graph` (`Article` + `MedicalWebPage`, `VideoObject`, `FAQPage`, `DefinedTerm`) — defaults to `status = 'approved'` (admin `?includeDraft=1` supported) |
-| `GET /api/v1/knowledge/llms` | `text/plain` | Knowledge Graph GEO summary (`?full=1`) with mandatory `STANDARD_HEALTH_DISCLAIMER` — defaults to `status = 'approved'` |
-| `GET /api/v1/knowledge/gap-matrix` | `application/json` | Zero-LLM Content Gap Heatmap (`Entity × 4 Awareness Stages`) computed via pure SQL `GROUP BY` |
-| `GET /api/v1/knowledge/coverage` | `application/json` | Zero-LLM 4-layer GEO Coverage Score (`Transcript`, `Approved Atom`, `Entity Link`, `SVG/OG`) + self-healing queue count |
+| `GET /api/v1/knowledge/schema` | `application/json` | Combined Schema.org `@graph` (`Article` + `MedicalWebPage`, `VideoObject`, `FAQPage`, `DefinedTerm`) — L1 Edge + L2 KV `v3:` cached, defaults to `status = 'approved'` (admin `?includeDraft=1` supported) |
+| `GET /api/v1/knowledge/llms` | `text/plain` | Knowledge Graph GEO summary (`?full=1`) with mandatory `STANDARD_HEALTH_DISCLAIMER` — L1 Edge + L2 KV `v3:` cached, defaults to `status = 'approved'` |
+| `GET /api/v1/knowledge/gap-matrix` | `application/json` | Zero-LLM Content Gap Heatmap (`Entity × 4 Awareness Stages`) computed via pure SQL `GROUP BY` — L1 Edge + L2 KV `v3:` cached |
+| `GET /api/v1/knowledge/coverage` | `application/json` | Zero-LLM 4-layer GEO Coverage Score (`Transcript`, `Approved Atom`, `Entity Link`, `SVG/OG`) — L1 Edge + L2 KV `v3:` cached |
 | `GET /api/v1/svg/templates` | `application/json` | Metadata for all 4 deterministic SVG infographic templates |
 | `GET /api/v1/svg/:templateId` | `image/svg+xml` | Deterministic XSS-safe Unicode-NFC SVG (`yin_yang_balance`, `habit_loop`, `remedy_protocol`, `comparison_matrix`) with `ETag`, `304`, `Cache-Control`, `X-Content-Type-Options: nosniff` |
 | `GET /api/v1/og/:templateId.png` | `image/png` | Deterministic `1200×630` OpenGraph PNG cached in R2 (`og/{templateId}-{hash}.png`) with `ETag`, `304`, `Cache-Control` |
@@ -191,6 +191,9 @@ All DDL lives identically in `migrations/0001_initial_schema.sql`, `migrations/0
 | `POST /api/v1/atoms` | Upsert Knowledge Atom + link entities (YMYL-sanitized) |
 | `POST /api/v1/knowledge/extract` | Extracts Entities & Knowledge Atoms from video text (deterministic by default; optional `useAi: true` via `@google/genai` with `AI_DAILY_LIMIT`) |
 | `POST /api/v1/export/satellite` | Satellite Export Engine (`satellite_md` with auto internal links, `sql_d1`, `kv_bulk` `v3:`, `video_script_json` 60s short video script) |
+| `POST /api/v1/cloud/warmup` | Reads live Cloudflare D1 and pre-warms all global KV `v3:` caches (`bootstrap`, `llms.txt`, `sitemap.xml`, `kg:*`, top 10 videos) + purges stale Edge Cache |
+| `POST /api/v1/cloud/backup` | Snapshots all 7 D1 tables (`channels`, `videos`, `entities`, `knowledge_atoms`, `content_entity_links`, `satellite_briefs`, `satellite_targets`) directly to R2 `backups/snapshot-*.json` |
+| `POST /api/v1/cloud/import` | Idempotent bulk migration of real JSON datasets/backups into D1 + R2 (`raw/`, `transcripts/`) with automatic KV `v3:` warmup |
 
 ### C. Cloudflare Workers Service Binding RPC (`KnowledgeHubService`)
 Exported from `src/worker.ts` (`extends WorkerEntrypoint<Env>`) for zero-latency internal RPC from satellite Workers on the same Cloudflare account:
@@ -228,8 +231,11 @@ npx wrangler secret put GEMINI_API_KEY
 npx wrangler secret put YOUTUBE_API_KEY   # optional
 npx wrangler secret put CF_ACCESS_AUD     # optional when Cloudflare Access is enabled
 
-# 6. Deploy Worker + Static Assets to https://ytgeo.duyvo.win/
-npm run deploy
+# 6. Deploy Worker + Static Assets + Remote D1 Migrations to https://ytgeo.duyvo.win/
+npm run cf:deploy
+
+# Optional: Develop directly against live remote Cloudflare D1/KV/R2 bindings
+npm run cf:dev:remote
 ```
 
 ### CI/CD Pipeline (`.github/workflows/deploy.yml`)

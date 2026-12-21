@@ -262,6 +262,30 @@ export class KnowledgeRepository {
     };
   }
 
+  async linkAtomEntitiesBatch(
+    items: Array<{
+      atomId: string;
+      entityId: string;
+      relationType: RelationType;
+      confidence?: number;
+    }>,
+  ): Promise<void> {
+    if (items.length === 0) {
+      return;
+    }
+    const now = new Date().toISOString();
+    const statements = items.map((input) => {
+      const id = `lnk_${input.atomId}_${input.entityId}_${input.relationType}`.slice(0, 96);
+      const confidence = Math.min(Math.max(input.confidence ?? 0.9, 0), 1);
+      return this.db
+        .prepare(
+          'INSERT INTO content_entity_links (id, atom_id, entity_id, relation_type, confidence, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(atom_id, entity_id, relation_type) DO UPDATE SET confidence = excluded.confidence',
+        )
+        .bind(id, input.atomId, input.entityId, input.relationType, confidence, now);
+    });
+    await this.db.batch(statements);
+  }
+
   async listLinks(limit = 200): Promise<ContentEntityLink[]> {
     const safeLimit = Math.min(Math.max(limit, 1), 500);
     const result = await this.db

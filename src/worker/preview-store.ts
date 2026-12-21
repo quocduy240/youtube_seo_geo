@@ -752,6 +752,7 @@ export function createLocalCloudflareBindings(options?: {
       if (!entry) return null;
       return {
         body: new Uint8Array(entry.data),
+        size: entry.data.byteLength,
         httpEtag: entry.etag,
         writeHttpMetadata(headers: Headers) {
           headers.set('Content-Type', entry.contentType);

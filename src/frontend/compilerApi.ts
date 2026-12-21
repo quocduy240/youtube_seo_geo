@@ -119,4 +119,39 @@ export const compilerApi = {
       body: formData,
     });
   },
+
+  async cloudWarmup(): Promise<{
+    warmedKeys: string[];
+    warmedVideos: number;
+    totalBytes: number;
+    generatedAt: string;
+  }> {
+    return requestCompilerJson('/api/v1/cloud/warmup', {
+      method: 'POST',
+    });
+  },
+
+  async cloudBackupToR2(): Promise<{
+    snapshotId: string;
+    r2Key: string;
+    downloadUrl: string;
+    bytes: number;
+    counts: Record<string, number>;
+    generatedAt: string;
+  }> {
+    return requestCompilerJson('/api/v1/cloud/backup', {
+      method: 'POST',
+    });
+  },
+
+  async cloudImportSnapshot(payload: unknown): Promise<{
+    imported: Record<string, number>;
+    warmedKeys: string[];
+  }> {
+    return requestCompilerJson('/api/v1/cloud/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  },
 };

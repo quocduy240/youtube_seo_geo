@@ -4,6 +4,8 @@ import type {
   VideoCachePort,
   VideoRepository,
 } from '../../knowledge/domain/video.repository';
+import type { GeminiAtomExtractor } from '../../knowledge/infrastructure/geminiAtomExtractor';
+import type { KnowledgeRepository } from '../../knowledge/infrastructure/knowledgeRepository';
 import { buildDeterministicSeoPayload } from '../../seo-geo/application/geo-generator.usecase';
 import type { SeoGeoEnricherPort } from '../../seo-geo/domain/seo-geo.schema';
 import type {
@@ -27,7 +29,7 @@ export interface IngestExecutionResult {
 
 /**
  * Application Use Case orchestrating YouTube discovery -> R2 raw archival ->
- * SEO/GEO enrichment -> D1 persistence -> KV cache invalidation.
+ * SEO/GEO enrichment -> D1 persistence -> Knowledge Graph extraction -> KV cache sync.
  */
 export class IngestYouTubeUseCase {
   private readonly fetcher: YouTubeFetcherPort;
@@ -37,6 +39,8 @@ export class IngestYouTubeUseCase {
   private readonly videoRepo: VideoRepository;
   private readonly cache: VideoCachePort;
   private readonly aiEnricher?: SeoGeoEnricherPort;
+  private readonly knowledgeRepo?: KnowledgeRepository;
+  private readonly atomExtractor?: GeminiAtomExtractor;
   private readonly siteUrl: string;
   private readonly logger = createLogger('ingest.usecase');
 
@@ -48,6 +52,8 @@ export class IngestYouTubeUseCase {
     videoRepo: VideoRepository;
     cache: VideoCachePort;
     aiEnricher?: SeoGeoEnricherPort;
+    knowledgeRepo?: KnowledgeRepository;
+    atomExtractor?: GeminiAtomExtractor;
     siteUrl: string;
   }) {
     this.fetcher = deps.fetcher;
@@ -57,6 +63,8 @@ export class IngestYouTubeUseCase {
     this.videoRepo = deps.videoRepo;
     this.cache = deps.cache;
     this.aiEnricher = deps.aiEnricher;
+    this.knowledgeRepo = deps.knowledgeRepo;
+    this.atomExtractor = deps.atomExtractor;
     this.siteUrl = deps.siteUrl;
   }
 
@@ -161,6 +169,60 @@ export class IngestYouTubeUseCase {
       r2RawKey,
       r2TranscriptKey,
     });
+
+    if (this.knowledgeRepo && this.atomExtractor) {
+      try {
+        const extraction = await this.atomExtractor.extract(
+          {
+            videoId: saved.id,
+            title: raw.title,
+            description: raw.description,
+            transcriptText: raw.transcriptText ?? undefined,
+            speakerHint: seoPayload.speaker ?? raw.channelName ?? undefined,
+          },
+          { allowAi: useAi },
+        );
+        const entityIdBySlug = new Map<string, string>();
+        for (const draft of extraction.entities) {
+          const entity = await this.knowledgeRepo.upsertEntity(draft);
+          entityIdBySlug.set(entity.slug, entity.id);
+        }
+        const pendingLinks: Array<{
+          atomId: string;
+          entityId: string;
+          relationType: (typeof extraction.atoms)[number]['relatedEntitySlugs'][number]['relationType'];
+        }> = [];
+        for (const atomDraft of extraction.atoms) {
+          const atom = await this.knowledgeRepo.upsertKnowledgeAtom({
+            videoId: saved.id,
+            slug: atomDraft.slug,
+            title: atomDraft.title,
+            intentCluster: atomDraft.intentCluster,
+            awarenessStage: atomDraft.awarenessStage,
+            blufAnswer: atomDraft.blufAnswer,
+            actionableSteps: atomDraft.actionableSteps,
+            evidenceQuote: atomDraft.evidenceQuote,
+            startSec: atomDraft.startSec,
+            endSec: atomDraft.endSec,
+            speaker: atomDraft.speaker,
+            svgTemplate: atomDraft.svgTemplate,
+            status: 'draft',
+          });
+          for (const rel of atomDraft.relatedEntitySlugs) {
+            const entityId = entityIdBySlug.get(rel.slug);
+            if (entityId) {
+              pendingLinks.push({ atomId: atom.id, entityId, relationType: rel.relationType });
+            }
+          }
+        }
+        await this.knowledgeRepo.linkAtomEntitiesBatch(pendingLinks);
+      } catch (err) {
+        this.logger.warn('Auto Knowledge Graph extraction skipped', {
+          videoId: saved.id,
+          reason: err instanceof Error ? err.message : 'Unknown error',
+        });
+      }
+    }
 
     await this.cache.setVideoBySlug(saved);
     return saved;
