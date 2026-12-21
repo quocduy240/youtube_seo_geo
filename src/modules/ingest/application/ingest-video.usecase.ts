@@ -140,35 +140,54 @@ export class IngestYouTubeUseCase {
       r2TranscriptKey = await this.rawStorage.saveTranscript(videoId, raw.transcriptText);
     }
 
-    const seoPayload =
-      useAi && this.aiEnricher
-        ? await this.aiEnricher.enrichVideo(raw, { siteUrl: this.siteUrl })
-        : buildDeterministicSeoPayload(raw, this.siteUrl);
+    const existingVideo = await this.videoRepo.findById(raw.videoId);
+    let saved: VideoRecord;
+    let effectiveSpeaker = existingVideo?.speaker ?? raw.channelName ?? undefined;
 
-    const saved = await this.videoRepo.upsert({
-      id: raw.videoId,
-      channelId: raw.channelId ?? channelIdOverride,
-      slug: seoPayload.slug,
-      title: raw.title,
-      seoTitle: seoPayload.seoTitle,
-      metaDescription: seoPayload.metaDescription,
-      speaker: seoPayload.speaker,
-      category: seoPayload.category,
-      publishedAt: raw.publishedAt,
-      durationIso: raw.durationIso,
-      youtubeUrl: raw.youtubeUrl,
-      embedUrl: raw.embedUrl,
-      thumbnailUrl: raw.thumbnailUrl,
-      tldrSummary: seoPayload.tldrSummary,
-      entities: seoPayload.entities,
-      timeline: seoPayload.timeline,
-      keyTakeaways: seoPayload.keyTakeaways,
-      faq: seoPayload.faq,
-      keywords: seoPayload.keywords,
-      schemaJsonLd: seoPayload.schemaJsonLd,
-      r2RawKey,
-      r2TranscriptKey,
-    });
+    if (existingVideo && !useAi) {
+      saved =
+        (await this.videoRepo.refreshMetadata({
+          id: raw.videoId,
+          channelId: raw.channelId ?? channelIdOverride,
+          title: raw.title,
+          publishedAt: raw.publishedAt,
+          durationIso: raw.durationIso,
+          thumbnailUrl: raw.thumbnailUrl,
+          r2RawKey,
+          r2TranscriptKey,
+        })) ?? existingVideo;
+    } else {
+      const seoPayload =
+        useAi && this.aiEnricher
+          ? await this.aiEnricher.enrichVideo(raw, { siteUrl: this.siteUrl })
+          : buildDeterministicSeoPayload(raw, this.siteUrl);
+      effectiveSpeaker = seoPayload.speaker ?? raw.channelName ?? undefined;
+
+      saved = await this.videoRepo.upsert({
+        id: raw.videoId,
+        channelId: raw.channelId ?? channelIdOverride,
+        slug: existingVideo?.slug ?? seoPayload.slug,
+        title: raw.title,
+        seoTitle: seoPayload.seoTitle,
+        metaDescription: seoPayload.metaDescription,
+        speaker: seoPayload.speaker,
+        category: seoPayload.category,
+        publishedAt: raw.publishedAt,
+        durationIso: raw.durationIso,
+        youtubeUrl: raw.youtubeUrl,
+        embedUrl: raw.embedUrl,
+        thumbnailUrl: raw.thumbnailUrl,
+        tldrSummary: seoPayload.tldrSummary,
+        entities: seoPayload.entities,
+        timeline: seoPayload.timeline,
+        keyTakeaways: seoPayload.keyTakeaways,
+        faq: seoPayload.faq,
+        keywords: seoPayload.keywords,
+        schemaJsonLd: seoPayload.schemaJsonLd,
+        r2RawKey,
+        r2TranscriptKey,
+      });
+    }
 
     if (this.knowledgeRepo && this.atomExtractor) {
       try {
@@ -178,7 +197,7 @@ export class IngestYouTubeUseCase {
             title: raw.title,
             description: raw.description,
             transcriptText: raw.transcriptText ?? undefined,
-            speakerHint: seoPayload.speaker ?? raw.channelName ?? undefined,
+            speakerHint: effectiveSpeaker,
           },
           { allowAi: useAi },
         );

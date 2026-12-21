@@ -51,9 +51,8 @@ export class KnowledgeHubCore {
     const approvedAtomIds = new Set(approvedAtoms.map((a) => a.id));
     const filteredBriefs = briefs.filter(
       (b) =>
-        b.status === 'published' ||
-        b.status === 'ready' ||
-        b.atomIds.some((id) => approvedAtomIds.has(id)),
+        b.status !== 'draft' &&
+        (b.status === 'published' || b.atomIds.some((id) => approvedAtomIds.has(id))),
     );
 
     return {
@@ -89,7 +88,9 @@ export class KnowledgeHubCore {
       links.filter((lnk) => lnk.entityId === entity.id).map((lnk) => lnk.atomId),
     );
     const matchingAtoms = approvedAtoms.filter((a) => linkedAtomIds.has(a.id));
-    const matchingBriefs = briefs.filter((b) => b.entityIds.includes(entity.id));
+    const matchingBriefs = briefs.filter(
+      (b) => b.status !== 'draft' && b.entityIds.includes(entity.id),
+    );
 
     return {
       entity,
@@ -115,7 +116,7 @@ export class KnowledgeHubCore {
       siteUrl,
       entities,
       atoms: approvedAtoms,
-      briefs,
+      briefs: briefs.filter((b) => b.status !== 'draft'),
       detailed: false,
     });
   }

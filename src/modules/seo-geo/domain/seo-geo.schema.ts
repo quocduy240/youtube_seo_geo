@@ -118,6 +118,14 @@ export function parseTimestampToSeconds(timestamp: string): number {
 }
 
 /**
+ * Single Source of Truth for canonical public HTML video page URLs (`/video/:slug`).
+ */
+export function buildVideoPageUrl(siteUrl: string, slug: string): string {
+  const baseUrl = siteUrl.replace(/\/+$/, '');
+  return `${baseUrl}/video/${encodeURIComponent(slug)}`;
+}
+
+/**
  * Builds deterministic Schema.org JSON-LD (`VideoObject` + `FAQPage` + `Clip` chapters)
  * optimized for Google Rich Results and AI Generative Engines (GEO).
  */
@@ -139,8 +147,7 @@ export function buildVideoJsonLd(
   },
   siteUrl: string,
 ): Record<string, unknown> {
-  const baseUrl = siteUrl.replace(/\/+$/, '');
-  const canonicalPageUrl = `${baseUrl}/videos/${input.slug}`;
+  const canonicalPageUrl = buildVideoPageUrl(siteUrl, input.slug);
 
   const clips = input.timeline.map((item, idx) => {
     const startOffset = parseTimestampToSeconds(item.time);

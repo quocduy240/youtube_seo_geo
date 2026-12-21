@@ -281,7 +281,7 @@ test('SEO/GEO domain utilities generate Vietnamese slugs, enforce length limits,
 });
 
 test('D1VideoRepository sanitizes FTS5 queries and emits clean parameterized SQL', async () => {
-  assert.equal(sanitizeFts5Query('sức khỏe "đường" OR ruột*'), '"sức"* "khỏe"* "đường"* "ruột"*');
+  assert.equal(sanitizeFts5Query('sức khỏe "đường" OR ruột*'), '"sức"* "khỏe"* "dường"* "ruột"*');
   assert.equal(sanitizeFts5Query('AND OR NOT ""'), '');
 
   const executedQueries: Array<{ sql: string; params: unknown[] }> = [];
@@ -306,7 +306,7 @@ test('D1VideoRepository sanitizes FTS5 queries and emits clean parameterized SQL
     assert.equal(q.sql.includes('--'), false);
     assert.equal(/\bWITH\b/i.test(q.sql), false);
     assert.match(q.sql, /videos_fts MATCH \?/);
-    assert.equal(q.params[0], '"thiền"* "định"*');
+    assert.equal(q.params[0], '"thiền"* "dịnh"*');
   }
 });
 

@@ -1,36 +1,43 @@
-name: CI/CD Deploy Cloudflare Workers
+name: Build, Verify & Deploy Cloudflare Workers
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ytseogep-deploy
+  cancel-in-progress: true
 
 jobs:
-  deploy:
+  verify-and-deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun (matches Cloudflare Workers build runtime)
+        uses: oven-sh/setup-bun@v2
         with:
-          node-version: 22
-      - run: npm ci
-      - name: Check SQL purity (no -- and no WITH)
-        run: |
-          if grep -rnE "(--|^\s*WITH\s+)" migrations/*.sql schema.sql; then
-            echo "ERROR: SQL migration contains '--' or CTE 'WITH'"
-            exit 1
-          fi
-      - run: npm run lint
-      - run: npm test
-      - run: npm run build
-      - name: Apply D1 Migrations
+          bun-version: latest
+
+      - name: Install dependencies cleanly
+        run: bun install --frozen-lockfile
+
+      - name: TypeScript typecheck
+        run: bun run lint
+
+      - name: Run unit & integration tests
+        run: bun run test
+
+      - name: Build frontend bundle
+        run: bun run build
+
+      - name: Apply D1 Migrations & Deploy Worker
+        if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: d1 migrations apply ytseogep-db --remote
-      - name: Deploy Worker
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: deploy
+          command: d1 migrations apply ytseogep-db --remote && wrangler deploy

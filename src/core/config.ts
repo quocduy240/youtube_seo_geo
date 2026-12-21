@@ -20,7 +20,7 @@ export const DEFAULT_PUBLIC_SITE_URL = 'https://ytgeo.duyvo.win' as const;
 /**
  * Cache key version prefix. Bump whenever cached payload schemas change.
  */
-export const CACHE_VERSION = 'v3' as const;
+export const CACHE_VERSION = 'v4' as const;
 
 /**
  * Default Gemini model identifier used for server-side SEO/GEO enrichment.

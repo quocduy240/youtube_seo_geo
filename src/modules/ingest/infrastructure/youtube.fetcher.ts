@@ -14,7 +14,6 @@ import {
 } from './youtube-xml.parser';
 
 export { parseTimedTextXml, parseYouTubeRssXml };
-
 const DEFAULT_FETCH_TIMEOUT_MS = 12_000;
 const YOUTUBE_BASE_URL = 'https://www.youtube.com';
 const YOUTUBE_API_BASE_URL = 'https://www.googleapis.com/youtube/v3';
@@ -53,7 +52,7 @@ export class YouTubeFetcher implements YouTubeFetcherPort {
 
   constructor(options?: { youtubeApiKey?: string; fetchImpl?: typeof fetch }) {
     this.youtubeApiKey = options?.youtubeApiKey?.trim() ?? '';
-    this.fetchImpl = options?.fetchImpl ?? fetch;
+    this.fetchImpl = options?.fetchImpl ?? ((input, init) => fetch(input, init));
   }
 
   /**

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DEFAULT_ADMIN_EMAIL, STANDARD_HEALTH_DISCLAIMER } from '../src/core/config';
+import { CACHE_VERSION, DEFAULT_ADMIN_EMAIL, STANDARD_HEALTH_DISCLAIMER } from '../src/core/config';
 import type { Env, WorkerQueueBatch } from '../src/core/types';
 import { KvBulkKnowledgeStrategy } from '../src/modules/export/kvBulkStrategy';
 import { SatelliteBriefMdStrategy } from '../src/modules/export/satelliteBriefMdStrategy';
@@ -158,8 +158,8 @@ test('KnowledgeRepository + GEO Schema Builder + Satellite Export Strategies com
     briefs,
   });
   const kvEntries = JSON.parse(kvArtifact.content) as Array<{ key: string; value: string }>;
-  assert.ok(kvEntries.some((entry) => entry.key === 'v3:knowledge:index'));
-  assert.ok(kvEntries.some((entry) => entry.key === 'v3:entity:bot-san-day'));
+  assert.ok(kvEntries.some((entry) => entry.key === `${CACHE_VERSION}:knowledge:index`));
+  assert.ok(kvEntries.some((entry) => entry.key === `${CACHE_VERSION}:entity:bot-san-day`));
 
   const mdArtifact = new SatelliteBriefMdStrategy().export({
     siteUrl: 'https://ytgeo.duyvo.win',

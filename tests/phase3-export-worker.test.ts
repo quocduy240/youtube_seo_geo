@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { CACHE_VERSION } from '../src/core/config';
 import {
   D1_CORE_DDL_STATEMENTS,
   D1_FTS_DDL_STATEMENTS,
@@ -45,7 +46,7 @@ test('Strategy Pattern Export Engine produces valid outputs across all 7 formats
   const kvBulk = await useCase.execute({ format: 'kv_bulk' });
   const parsedKv = JSON.parse(kvBulk.content) as Array<{ key: string; value: string }>;
   assert.equal(parsedKv.length, 4);
-  assert.match(parsedKv[0].key, /^v3:video:seo:/);
+  assert.match(parsedKv[0].key, new RegExp(`^${CACHE_VERSION}:video:seo:`));
 
   const llms = await useCase.execute({ format: 'geo_llms_txt', includeFullContent: true });
   assert.match(llms.content, /# YT-SEO & GEO Knowledge Engine/);

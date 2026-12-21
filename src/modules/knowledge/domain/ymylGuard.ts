@@ -11,8 +11,20 @@ const FORBIDDEN_CLAIM_REPLACEMENTS: Array<{ pattern: RegExp; replacement: string
     replacement: 'hỗ trợ cải thiện lối sống lành mạnh',
   },
   {
-    pattern: /(?<![\p{L}\p{N}])chữa\s*khỏi\s*ung\s*thư(?![\p{L}\p{N}])/giu,
+    pattern: /(?<![\p{L}\p{N}])chữa\s*(?:khỏi|được|hết)\s*ung\s*thư(?![\p{L}\p{N}])/giu,
     replacement: 'hỗ trợ dinh dưỡng lành mạnh (không thay thế điều trị y khoa)',
+  },
+  {
+    pattern: /(?<![\p{L}\p{N}])(?:hết|khỏi\s*hẳn|chữa\s*(?:được|hết))\s*(?:bệnh\s*)?(?:tiểu\s*đường|đái\s*tháo\s*đường|cao\s*huyết\s*áp|tim\s*mạch|suy\s*thận)(?![\p{L}\p{N}])/giu,
+    replacement: 'hỗ trợ chăm sóc lối sống và theo dõi chỉ số sức khỏe',
+  },
+  {
+    pattern: /(?<![\p{L}\p{N}])(?:đẩy\s*lùi|tiêu\s*diệt|làm\s*tan|xóa\s*sổ)\s*(?:khối\s*u|tế\s*bào\s*ung\s*thư|bệnh\s*ung\s*thư)(?![\p{L}\p{N}])/giu,
+    replacement: 'hỗ trợ nâng cao thể trạng theo hướng dẫn chuyên môn',
+  },
+  {
+    pattern: /(?<![\p{L}\p{N}])(?:ngưng|ngừng|bỏ|dừng)\s*(?:uống\s*|dùng\s*|hẳn\s*)?(?:thuốc(?:\s*tây|\s*điều\s*trị|\s*bác\s*sĩ)?|insulin|hóa\s*trị)(?![\p{L}\p{N}])/giu,
+    replacement: 'trao đổi trực tiếp với bác sĩ điều trị trước khi thay đổi phác đồ',
   },
   {
     pattern: /(?<![\p{L}\p{N}])(?:chữa|trị)\s*dứt\s*điểm(?![\p{L}\p{N}])/giu,
@@ -39,8 +51,12 @@ const FORBIDDEN_CLAIM_REPLACEMENTS: Array<{ pattern: RegExp; replacement: string
     replacement: 'hỗ trợ nâng cao thể trạng',
   },
   {
-    pattern: /(?<![\p{L}\p{N}])thay\s*thế\s*thuốc\s*chữa\s*bệnh(?![\p{L}\p{N}])/giu,
+    pattern: /(?<![\p{L}\p{N}])thay\s*thế\s*thuốc(?:\s*chữa\s*bệnh|\s*tây)?(?![\p{L}\p{N}])/giu,
     replacement: 'kết hợp chế độ ăn uống lành mạnh bên cạnh phác đồ của bác sĩ',
+  },
+  {
+    pattern: /(?<![\p{L}\p{N}])không\s*cần\s*(?:uống\s*thuốc|bác\s*sĩ|đi\s*bệnh\s*viện)(?![\p{L}\p{N}])/giu,
+    replacement: 'nên tham khảo ý kiến bác sĩ chuyên khoa',
   },
   {
     pattern: /(?<![\p{L}\p{N}])cam\s*kết\s*khỏi(?![\p{L}\p{N}])/giu,

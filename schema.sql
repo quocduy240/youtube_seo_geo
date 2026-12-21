@@ -187,3 +187,91 @@ CREATE TABLE IF NOT EXISTS satellite_targets (
 );
 
 CREATE INDEX IF NOT EXISTS idx_targets_active ON satellite_targets(active);
+
+CREATE TABLE IF NOT EXISTS transcript_versions (
+    id TEXT PRIMARY KEY,
+    video_id TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('manual', 'owner_caption', 'gemini')),
+    content_hash TEXT NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(video_id, content_hash),
+    FOREIGN KEY (video_id) REFERENCES videos(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_transcript_versions_video ON transcript_versions(video_id, is_active, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS transcript_segments (
+    id TEXT PRIMARY KEY,
+    version_id TEXT NOT NULL,
+    video_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    start_ms INTEGER NOT NULL,
+    end_ms INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    search_text TEXT NOT NULL,
+    UNIQUE(version_id, seq),
+    FOREIGN KEY (version_id) REFERENCES transcript_versions(id) ON DELETE CASCADE,
+    FOREIGN KEY (video_id) REFERENCES videos(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_segments_video ON transcript_segments(video_id, start_ms);
+CREATE INDEX IF NOT EXISTS idx_segments_version ON transcript_segments(version_id, seq);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS segments_fts USING fts5(
+    video_id UNINDEXED,
+    search_text,
+    content='transcript_segments',
+    content_rowid='rowid',
+    tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_segments_fts_ai
+AFTER INSERT ON transcript_segments
+BEGIN
+    INSERT INTO segments_fts(rowid, video_id, search_text)
+    VALUES (new.rowid, new.video_id, new.search_text);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_segments_fts_ad
+AFTER DELETE ON transcript_segments
+BEGIN
+    INSERT INTO segments_fts(segments_fts, rowid, video_id, search_text)
+    VALUES ('delete', old.rowid, old.video_id, old.search_text);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_segments_fts_au
+AFTER UPDATE ON transcript_segments
+BEGIN
+    INSERT INTO segments_fts(segments_fts, rowid, video_id, search_text)
+    VALUES ('delete', old.rowid, old.video_id, old.search_text);
+    INSERT INTO segments_fts(rowid, video_id, search_text)
+    VALUES (new.rowid, new.video_id, new.search_text);
+END;
+
+CREATE TABLE IF NOT EXISTS atom_evidence (
+    id TEXT PRIMARY KEY,
+    atom_id TEXT NOT NULL,
+    segment_id TEXT NOT NULL,
+    quote TEXT NOT NULL,
+    start_ms INTEGER NOT NULL,
+    end_ms INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (atom_id) REFERENCES knowledge_atoms(id) ON DELETE CASCADE,
+    FOREIGN KEY (segment_id) REFERENCES transcript_segments(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_atom_evidence_atom ON atom_evidence(atom_id);
+CREATE INDEX IF NOT EXISTS idx_atom_evidence_segment ON atom_evidence(segment_id);
+
+CREATE TABLE IF NOT EXISTS rejected_claims (
+    id TEXT PRIMARY KEY,
+    video_id TEXT NOT NULL,
+    claim_title TEXT NOT NULL,
+    quote TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (video_id) REFERENCES videos(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_rejected_claims_video ON rejected_claims(video_id, created_at DESC);

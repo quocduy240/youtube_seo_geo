@@ -143,6 +143,8 @@ All DDL lives identically in `migrations/0001_initial_schema.sql`, `migrations/0
 7. **`content_entity_links`** — Many-to-many semantic graph edges linking atoms to entities (`id`, `atom_id`, `entity_id`, `relation_type`, `confidence`, `UNIQUE(atom_id, entity_id, relation_type)`).
 8. **`satellite_briefs`** — Ready-to-publish SEO/GEO briefs targeting satellite domains (`id`, `slug`, `title`, `target_keyword`, `intent_cluster`, `bluf_summary`, `atom_ids_json`, `entity_ids_json`, `svg_template`, `markdown_content`, `schema_jsonld`, `status`).
 9. **`satellite_targets`** *(Phase 5)* — Satellite site routing & webhook push configuration (`id`, `site_name`, `domain`, `tone_profile`, `default_cta`, `webhook_url`, `active`).
+10. **`transcript_versions` & `transcript_segments` + `segments_fts`** *(Migration `0004`)* — Versioned idempotent transcript ledger (`UNIQUE(video_id, content_hash)`) preserving exact millisecond `start_ms`/`end_ms` timestamps and Vietnamese `đ -> d` normalized `search_text` for deep-link (`&t=Xs`) full-text search.
+11. **`atom_evidence` & `rejected_claims`** *(Migration `0005`)* — Evidence-bound citation table linking approved atoms to verified `transcript_segments` + audit table for rejected/YMYL-blocked claims, plus `risk_level`, `content_hash`, and `transcript_version_id` on `knowledge_atoms`.
 
 ---
 
@@ -171,6 +173,8 @@ All DDL lives identically in `migrations/0001_initial_schema.sql`, `migrations/0
 | `GET /api/v1/svg/templates` | `application/json` | Metadata for all 4 deterministic SVG infographic templates |
 | `GET /api/v1/svg/:templateId` | `image/svg+xml` | Deterministic XSS-safe Unicode-NFC SVG (`yin_yang_balance`, `habit_loop`, `remedy_protocol`, `comparison_matrix`) with `ETag`, `304`, `Cache-Control`, `X-Content-Type-Options: nosniff` |
 | `GET /api/v1/og/:templateId.png` | `image/png` | Deterministic `1200×630` OpenGraph PNG cached in R2 (`og/{templateId}-{hash}.png`) with `ETag`, `304`, `Cache-Control` |
+| `GET /api/v1/segments/search?q=` | `application/json` | Public Edge-cached Vietnamese `đ → d` accent-insensitive transcript segment search returning exact `startMs`/`endMs` and YouTube `&t=<sec>s` deep links |
+| `GET /api/v1/videos/:id/segments` | `application/json` | Public Edge-cached active transcript version and ordered millisecond segments for a video |
 
 ### B. Admin-Only Routes (Locked to `quocduy240@gmail.com` via `requireAdminAuth`)
 
@@ -191,9 +195,10 @@ All DDL lives identically in `migrations/0001_initial_schema.sql`, `migrations/0
 | `POST /api/v1/atoms` | Upsert Knowledge Atom + link entities (YMYL-sanitized) |
 | `POST /api/v1/knowledge/extract` | Extracts Entities & Knowledge Atoms from video text (deterministic by default; optional `useAi: true` via `@google/genai` with `AI_DAILY_LIMIT`) |
 | `POST /api/v1/export/satellite` | Satellite Export Engine (`satellite_md` with auto internal links, `sql_d1`, `kv_bulk` `v3:`, `video_script_json` 60s short video script) |
-| `POST /api/v1/cloud/warmup` | Reads live Cloudflare D1 and pre-warms all global KV `v3:` caches (`bootstrap`, `llms.txt`, `sitemap.xml`, `kg:*`, top 10 videos) + purges stale Edge Cache |
+| `POST /api/v1/evidence/verify` | Deterministic `EvidenceVerifier` (`>= 6` words verbatim against transcript segments + negation-cut detection) + `RiskClassifier` (`blocked` / `high` / `normal`) |
+| `POST /api/v1/cloud/warmup` | Reads live Cloudflare D1 and pre-warms all global KV `v4:` caches (`bootstrap`, `llms.txt`, `sitemap.xml`, `kg:*`, top 10 videos) + purges stale Edge Cache |
 | `POST /api/v1/cloud/backup` | Snapshots all 7 D1 tables (`channels`, `videos`, `entities`, `knowledge_atoms`, `content_entity_links`, `satellite_briefs`, `satellite_targets`) directly to R2 `backups/snapshot-*.json` |
-| `POST /api/v1/cloud/import` | Idempotent bulk migration of real JSON datasets/backups into D1 + R2 (`raw/`, `transcripts/`) with automatic KV `v3:` warmup |
+| `POST /api/v1/cloud/import` | Idempotent bulk migration of real JSON datasets/backups into D1 + R2 (`raw/`, `transcripts/`) with automatic KV `v4:` warmup |
 
 ### C. Cloudflare Workers Service Binding RPC (`KnowledgeHubService`)
 Exported from `src/worker.ts` (`extends WorkerEntrypoint<Env>`) for zero-latency internal RPC from satellite Workers on the same Cloudflare account:
@@ -221,7 +226,7 @@ npm test
 # 3. Build frontend static assets into ./dist
 npm run build
 
-# 4. Apply D1 migrations (0001 -> 0003) to remote ytseogep-db
+# 4. Apply D1 migrations (0001 -> 0005) to remote ytseogep-db
 npx wrangler d1 migrations apply ytseogep-db --remote
 
 # 5. Provision production secrets (one-time per environment)

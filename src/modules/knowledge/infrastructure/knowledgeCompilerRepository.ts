@@ -52,6 +52,16 @@ function mapAwarenessToFunnelStage(raw: string): FunnelStage {
 export class KnowledgeCompilerRepository {
   constructor(private readonly db: D1Database) {}
 
+  async findAtomById(atomId: string): Promise<KnowledgeAtom | null> {
+    const row = await this.db
+      .prepare(
+        'SELECT id, video_id, slug, title, intent_cluster, awareness_stage, bluf_answer, actionable_steps_json, evidence_quote, start_sec, end_sec, speaker, ymyl_disclaimer_required, svg_template, svg_data_json, status, reviewed_at, reviewer_email, created_at, updated_at FROM knowledge_atoms WHERE id = ? LIMIT 1',
+      )
+      .bind(atomId)
+      .first<KnowledgeAtomRow>();
+    return row ? mapAtomRow(row) : null;
+  }
+
   async updateAtomStatus(
     atomId: string,
     status: AtomStatus,

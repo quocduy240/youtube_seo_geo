@@ -57,6 +57,10 @@ export function createKnowledgePreviewStore(options: {
         options.assertTableExists('knowledge_atoms');
         return findAtomById(String(params[0]));
       }
+      if (sql.includes('FROM knowledge_atoms WHERE slug = ?')) {
+        options.assertTableExists('knowledge_atoms');
+        return atoms.get(String(params[0])) ?? null;
+      }
       if (sql.includes('FROM satellite_targets WHERE domain = ?')) {
         options.assertTableExists('satellite_targets');
         return targets.get(String(params[0])) ?? null;
@@ -194,25 +198,41 @@ export function createKnowledgePreviewStore(options: {
         options.assertTableExists('knowledge_atoms');
         const slug = String(params[2]);
         const prev = atoms.get(slug);
+        const nextTitle = String(params[3]);
+        const nextBluf = String(params[6]);
+        const nextSteps = String(params[7]);
+        const nextQuote = String(params[8]);
+        const contentChanged = Boolean(
+          prev &&
+            (prev.title !== nextTitle ||
+              prev.bluf_answer !== nextBluf ||
+              prev.actionable_steps_json !== nextSteps ||
+              prev.evidence_quote !== nextQuote),
+        );
+        const nextStatus = prev
+          ? contentChanged
+            ? 'draft'
+            : prev.status
+          : String(params[15] ?? 'draft');
         atoms.set(slug, {
           id: prev?.id ?? String(params[0]),
           video_id: String(params[1]),
           slug,
-          title: String(params[3]),
+          title: nextTitle,
           intent_cluster: String(params[4]),
           awareness_stage: String(params[5]),
-          bluf_answer: String(params[6]),
-          actionable_steps_json: String(params[7]),
-          evidence_quote: String(params[8]),
+          bluf_answer: nextBluf,
+          actionable_steps_json: nextSteps,
+          evidence_quote: nextQuote,
           start_sec: Number(params[9] ?? 0),
           end_sec: Number(params[10] ?? 0),
           speaker: String(params[11]),
           ymyl_disclaimer_required: Number(params[12] ?? 1),
           svg_template: (params[13] as string | null) ?? null,
           svg_data_json: (params[14] as string | null) ?? null,
-          status: String(params[15] ?? prev?.status ?? 'draft'),
-          reviewed_at: prev?.reviewed_at ?? null,
-          reviewer_email: prev?.reviewer_email ?? null,
+          status: nextStatus,
+          reviewed_at: contentChanged ? null : (prev?.reviewed_at ?? null),
+          reviewer_email: contentChanged ? null : (prev?.reviewer_email ?? null),
           created_at: prev?.created_at ?? String(params[16]),
           updated_at: String(params[17]),
         });

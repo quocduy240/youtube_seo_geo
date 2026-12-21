@@ -1,7 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import type { KVNamespace } from '@cloudflare/workers-types';
-import { DEFAULT_AI_DAILY_LIMIT } from '../../../core/config';
-import { AppError } from '../../../core/errors';
+import { CACHE_VERSION, DEFAULT_AI_DAILY_LIMIT } from '../../../core/config';
+import { AppError, ExtractionFailedError } from '../../../core/errors';
 import type {
   AwarenessStage,
   EntityType,
@@ -9,6 +9,14 @@ import type {
   RelationType,
   SvgTemplateId,
 } from '../../../core/geoTypes';
+import {
+  ATOM_EXTRACTION_SCHEMA,
+  VALID_ENTITY_TYPES,
+  VALID_INTENTS,
+  VALID_RELATIONS,
+  VALID_STAGES,
+  VALID_SVG_TEMPLATES,
+} from '../domain/atomExtractionSchema';
 import { sanitizeYmylText, slugifyVietnamese } from '../domain/ymylGuard';
 
 export interface ExtractedEntityDraft {
@@ -48,107 +56,49 @@ export interface AtomExtractionInput {
   speakerHint?: string;
 }
 
-const VALID_ENTITY_TYPES = new Set<EntityType>([
-  'ingredient',
-  'symptom',
-  'method',
-  'concept',
-  'product',
-  'expert',
-  'lifestyle',
-]);
+interface RawGeminiInteraction {
+  output_text?: string;
+  outputs?: Array<{ type?: string; text?: string }>;
+}
 
-const VALID_INTENTS = new Set<IntentCluster>([
-  'thuc_duong',
-  'dinh_duong',
-  'thao_duoc',
-  'loi_song',
-  'cau_hoi_thuong_gap',
-  'so_sanh',
-]);
-
-const VALID_STAGES = new Set<AwarenessStage>([
-  'awareness',
-  'education',
-  'consideration',
-  'action',
-]);
-
-const VALID_SVG_TEMPLATES = new Set<SvgTemplateId>([
-  'yin_yang_balance',
-  'habit_loop',
-  'remedy_protocol',
-  'comparison_matrix',
-]);
-
-const VALID_RELATIONS = new Set<RelationType>([
-  'mentions',
-  'recommends',
-  'contrasts',
-  'explains',
-  'cautions',
-]);
-
-const ATOM_EXTRACTION_SCHEMA = {
-  type: 'object',
-  properties: {
-    entities: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          canonicalName: { type: 'string' },
-          entityType: {
-            type: 'string',
-            enum: ['ingredient', 'symptom', 'method', 'concept', 'product', 'expert', 'lifestyle'],
-          },
-          aliases: { type: 'array', items: { type: 'string' } },
-          summary: { type: 'string' },
-        },
-        required: ['canonicalName', 'entityType', 'summary'],
-      },
-    },
-    atoms: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          title: { type: 'string' },
-          intentCluster: {
-            type: 'string',
-            enum: [
-              'thuc_duong',
-              'dinh_duong',
-              'thao_duoc',
-              'loi_song',
-              'cau_hoi_thuong_gap',
-              'so_sanh',
-            ],
-          },
-          awarenessStage: {
-            type: 'string',
-            enum: ['awareness', 'education', 'consideration', 'action'],
-          },
-          blufAnswer: { type: 'string' },
-          actionableSteps: { type: 'array', items: { type: 'string' } },
-          evidenceQuote: { type: 'string' },
-          startSec: { type: 'number' },
-          endSec: { type: 'number' },
-          svgTemplate: {
-            type: 'string',
-            enum: ['yin_yang_balance', 'habit_loop', 'remedy_protocol', 'comparison_matrix'],
-          },
-          relatedEntityNames: { type: 'array', items: { type: 'string' } },
-        },
-        required: ['title', 'intentCluster', 'awarenessStage', 'blufAnswer'],
-      },
-    },
-  },
-  required: ['entities', 'atoms'],
-};
+interface ParsedExtractionPayload {
+  entities?: Array<{
+    canonicalName?: string;
+    entityType?: string;
+    aliases?: string[];
+    summary?: string;
+  }>;
+  atoms?: Array<{
+    title?: string;
+    intentCluster?: string;
+    awarenessStage?: string;
+    blufAnswer?: string;
+    actionableSteps?: string[];
+    evidenceQuote?: string;
+    startSec?: number;
+    endSec?: number;
+    svgTemplate?: string;
+    relatedEntityNames?: string[];
+  }>;
+}
 
 /**
- * Deterministic Zero-LLM extractor used when Gemini API is disabled or offline.
+ * Extracts text cleanly from `@google/genai` 2.x Interactions response (`output_text` first,
+ * falling back to legacy `outputs[]` text block).
+ */
+export function extractInteractionOutputText(interaction: unknown): string {
+  const payload = interaction as RawGeminiInteraction | null | undefined;
+  if (typeof payload?.output_text === 'string' && payload.output_text.trim().length > 0) {
+    return payload.output_text.trim();
+  }
+  const block = payload?.outputs?.find(
+    (item) => item.type === 'text' && typeof item.text === 'string' && item.text.trim().length > 0,
+  );
+  return block?.text?.trim() ?? '';
+}
+
+/**
+ * Deterministic Zero-LLM extractor used ONLY when AI mode is explicitly disabled (`allowAi: false`).
  */
 export function buildDeterministicKnowledgeExtraction(
   input: AtomExtractionInput,
@@ -202,13 +152,14 @@ export function buildDeterministicKnowledgeExtraction(
 
 /**
  * Extracts structured Entities & Knowledge Atoms from a YouTube video transcript/metadata
- * using the official `@google/genai` Interactions API (`gemini-helium`) with strict
- * KV daily quota enforcement (`AI_DAILY_LIMIT`) and deterministic YMYL sanitization.
+ * using `@google/genai` Interactions API (`output_text` compatible) with strict KV daily quota
+ * enforcement and explicit `ExtractionFailedError` on empty/malformed AI responses (B5).
  */
 export class GeminiAtomExtractor {
   private readonly ai: GoogleGenAI | null;
   private readonly model: string;
   private readonly dailyLimit: number;
+  private readonly interactionRunner?: (prompt: string) => Promise<unknown>;
 
   constructor(
     private readonly options: {
@@ -216,30 +167,26 @@ export class GeminiAtomExtractor {
       kv?: KVNamespace;
       dailyLimit?: number;
       model?: string;
+      interactionRunner?: (prompt: string) => Promise<unknown>;
     },
   ) {
-    this.apiKeyReady = Boolean(options.apiKey && options.apiKey.trim());
-    this.ai = this.apiKeyReady
+    const hasKey = Boolean(options.apiKey && options.apiKey.trim());
+    this.interactionRunner = options.interactionRunner;
+    this.ai = hasKey
       ? new GoogleGenAI({
           apiKey: options.apiKey!.trim(),
-          httpOptions: {
-            headers: {
-              'User-Agent': 'aistudio-build',
-            },
-          },
+          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
         })
       : null;
     this.model = options.model?.trim() || 'gemini-helium';
     this.dailyLimit = options.dailyLimit ?? DEFAULT_AI_DAILY_LIMIT;
   }
 
-  private readonly apiKeyReady: boolean;
-
   private async consumeDailyQuota(): Promise<void> {
     if (!this.options.kv) {
       return;
     }
-    const dayKey = `v2:quota:ai:atoms:${new Date().toISOString().slice(0, 10)}`;
+    const dayKey = `${CACHE_VERSION}:quota:ai:atoms:${new Date().toISOString().slice(0, 10)}`;
     const currentRaw = await this.options.kv.get(dayKey);
     const current = Number(currentRaw ?? '0');
     if (Number.isFinite(current) && current >= this.dailyLimit) {
@@ -249,16 +196,14 @@ export class GeminiAtomExtractor {
         429,
       );
     }
-    await this.options.kv.put(dayKey, String(current + 1), {
-      expirationTtl: 86400,
-    });
+    await this.options.kv.put(dayKey, String(current + 1), { expirationTtl: 86400 });
   }
 
   async extract(
     input: AtomExtractionInput,
     options?: { allowAi?: boolean },
   ): Promise<AtomExtractionResult> {
-    if (!options?.allowAi || !this.ai) {
+    if (!options?.allowAi || (!this.ai && !this.interactionRunner)) {
       return buildDeterministicKnowledgeExtraction(input);
     }
 
@@ -278,49 +223,34 @@ export class GeminiAtomExtractor {
       .filter(Boolean)
       .join('\n');
 
-    const interaction = await this.ai.interactions.create({
-      model: this.model,
-      input: prompt,
-      store: false,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: ATOM_EXTRACTION_SCHEMA,
-      },
-    } as never);
+    const rawInteraction = this.interactionRunner
+      ? await this.interactionRunner(prompt)
+      : await this.ai!.interactions.create({
+          model: this.model,
+          input: prompt,
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: ATOM_EXTRACTION_SCHEMA,
+          },
+        } as never);
 
-    const outputs = (interaction as unknown as { outputs?: Array<{ type?: string; text?: string }> })
-      .outputs;
-    const textOutput = outputs?.find((item) => item.type === 'text' && typeof item.text === 'string');
-    if (!textOutput?.text) {
-      return buildDeterministicKnowledgeExtraction(input);
+    const rawText =
+      typeof rawInteraction === 'string'
+        ? rawInteraction.trim()
+        : extractInteractionOutputText(rawInteraction);
+
+    if (!rawText) {
+      throw new ExtractionFailedError('Gemini Interactions API trả về kết quả rỗng khi trích xuất Knowledge Atoms.');
     }
 
-    let parsed: {
-      entities?: Array<{
-        canonicalName?: string;
-        entityType?: string;
-        aliases?: string[];
-        summary?: string;
-      }>;
-      atoms?: Array<{
-        title?: string;
-        intentCluster?: string;
-        awarenessStage?: string;
-        blufAnswer?: string;
-        actionableSteps?: string[];
-        evidenceQuote?: string;
-        startSec?: number;
-        endSec?: number;
-        svgTemplate?: string;
-        relatedEntityNames?: string[];
-      }>;
-    };
-
+    let parsed: ParsedExtractionPayload;
     try {
-      parsed = JSON.parse(textOutput.text);
+      const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+      parsed = JSON.parse(cleaned) as ParsedExtractionPayload;
     } catch {
-      return buildDeterministicKnowledgeExtraction(input);
+      throw new ExtractionFailedError('Không thể phân tích JSON trả về từ Gemini Atom Extractor.');
     }
 
     const entities: ExtractedEntityDraft[] = (parsed.entities ?? [])
@@ -388,7 +318,7 @@ export class GeminiAtomExtractor {
       });
 
     if (entities.length === 0 && atoms.length === 0) {
-      return buildDeterministicKnowledgeExtraction(input);
+      throw new ExtractionFailedError('Gemini Atom Extractor không trích xuất được thực thể hoặc tri thức hợp lệ nào.');
     }
 
     return { entities, atoms, usedAi: true };

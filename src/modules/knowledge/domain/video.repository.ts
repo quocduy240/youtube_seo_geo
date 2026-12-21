@@ -42,10 +42,26 @@ export interface VideoExportFilter {
 }
 
 /**
+ * Raw metadata fields safe to refresh during automated channel/cron re-sync
+ * without overwriting human-edited SEO/GEO fields.
+ */
+export interface VideoMetadataRefreshInput {
+  id: string;
+  channelId?: string | null;
+  title: string;
+  publishedAt: string | null;
+  durationIso: string | null;
+  thumbnailUrl: string | null;
+  r2RawKey: string | null;
+  r2TranscriptKey: string | null;
+}
+
+/**
  * Domain repository port for querying and persisting videos in Cloudflare D1.
  */
 export interface VideoRepository {
   upsert(video: VideoUpsertInput): Promise<VideoRecord>;
+  refreshMetadata(input: VideoMetadataRefreshInput): Promise<VideoRecord | null>;
   findById(id: string): Promise<VideoRecord | null>;
   findBySlug(slug: string): Promise<VideoRecord | null>;
   searchSummaries(filter: VideoSearchFilter): Promise<PaginatedVideoSummaries>;

@@ -5,6 +5,7 @@ import type {
 } from '@cloudflare/workers-types';
 import { buildVideoJsonLd } from '../modules/seo-geo/domain/seo-geo.schema';
 import { createKnowledgePreviewStore } from './preview-knowledge-store';
+import { createTranscriptPreviewStore } from './preview-transcript-store';
 
 interface StoredVideoRow {
   id: string;
@@ -292,6 +293,11 @@ export function createLocalCloudflareBindings(options?: {
           'content_entity_links',
           'satellite_briefs',
           'satellite_targets',
+          'transcript_versions',
+          'transcript_segments',
+          'segments_fts',
+          'atom_evidence',
+          'rejected_claims',
         ],
   );
 
@@ -306,6 +312,7 @@ export function createLocalCloudflareBindings(options?: {
     seed: options?.seed !== false && !options?.startEmptySchema,
     assertTableExists,
   });
+  const transcriptStore = createTranscriptPreviewStore({ assertTableExists });
 
   if (options?.seed !== false && !options?.startEmptySchema) {
     const now = '2026-12-18T02:00:00Z';
@@ -442,6 +449,10 @@ export function createLocalCloudflareBindings(options?: {
           if (kgFirst !== undefined) {
             return kgFirst as unknown as T | null;
           }
+          const trFirst = transcriptStore.first(sql, params);
+          if (trFirst !== undefined) {
+            return trFirst as unknown as T | null;
+          }
           return null;
         },
 
@@ -499,6 +510,10 @@ export function createLocalCloudflareBindings(options?: {
           if (kgAll !== undefined) {
             return { results: kgAll as unknown as T[] };
           }
+          const trAll = transcriptStore.all(sql, params);
+          if (trAll !== undefined) {
+            return { results: trAll as unknown as T[] };
+          }
           return { results: [] };
         },
 
@@ -532,6 +547,20 @@ export function createLocalCloudflareBindings(options?: {
             if (target) {
               target.needs_enrich = 0;
               target.updated_at = String(params[0]);
+            }
+            return { success: true, meta: { changes: target ? 1 : 0 } };
+          }
+          if (sql.startsWith('UPDATE videos SET channel_id = COALESCE')) {
+            const target = videos.get(String(params[8]));
+            if (target) {
+              if (params[0] != null) target.channel_id = String(params[0]);
+              target.title = String(params[1]);
+              if (params[2] != null) target.published_at = String(params[2]);
+              if (params[3] != null) target.duration_iso = String(params[3]);
+              if (params[4] != null) target.thumbnail_url = String(params[4]);
+              if (params[5] != null) target.r2_raw_key = String(params[5]);
+              if (params[6] != null) target.r2_transcript_key = String(params[6]);
+              target.updated_at = String(params[7]);
             }
             return { success: true, meta: { changes: target ? 1 : 0 } };
           }
@@ -653,6 +682,10 @@ export function createLocalCloudflareBindings(options?: {
           const kgRun = knowledgeStore.run(sql, params);
           if (kgRun !== undefined) {
             return kgRun;
+          }
+          const trRun = transcriptStore.run(sql, params);
+          if (trRun !== undefined) {
+            return trRun;
           }
 
           return { success: true, meta: { changes: 0 } };

@@ -1,5 +1,5 @@
 import type { VideoRecord } from '../../../core/types';
-import { buildVideoJsonLd } from '../domain/seo-geo.schema';
+import { buildVideoJsonLd, buildVideoPageUrl } from '../domain/seo-geo.schema';
 
 function escapeHtml(raw: string): string {
   return raw
@@ -65,27 +65,31 @@ export function generateRobotsTxt(siteUrl: string): string {
  */
 export function renderVideoSeoHtmlPage(video: VideoRecord, siteUrl: string): string {
   const baseUrl = siteUrl.replace(/\/+$/, '');
-  const canonicalUrl = `${baseUrl}/video/${encodeURIComponent(video.slug)}`;
+  const canonicalUrl = buildVideoPageUrl(baseUrl, video.slug);
+  const storedJsonLd = video.schemaJsonLd;
+  const hasStaleLegacyPath =
+    storedJsonLd !== null && JSON.stringify(storedJsonLd).includes('/videos/');
   const jsonLd =
-    video.schemaJsonLd ??
-    buildVideoJsonLd(
-      {
-        videoId: video.id,
-        slug: video.slug,
-        title: video.title,
-        seoTitle: video.seoTitle,
-        metaDescription: video.metaDescription || video.tldrSummary || video.title,
-        thumbnailUrl: video.thumbnailUrl,
-        publishedAt: video.publishedAt,
-        durationIso: video.durationIso,
-        youtubeUrl: video.youtubeUrl,
-        embedUrl: video.embedUrl,
-        speaker: video.speaker,
-        timeline: video.timeline,
-        faq: video.faq,
-      },
-      baseUrl,
-    );
+    storedJsonLd && !hasStaleLegacyPath
+      ? storedJsonLd
+      : buildVideoJsonLd(
+          {
+            videoId: video.id,
+            slug: video.slug,
+            title: video.title,
+            seoTitle: video.seoTitle,
+            metaDescription: video.metaDescription || video.tldrSummary || video.title,
+            thumbnailUrl: video.thumbnailUrl,
+            publishedAt: video.publishedAt,
+            durationIso: video.durationIso,
+            youtubeUrl: video.youtubeUrl,
+            embedUrl: video.embedUrl,
+            speaker: video.speaker,
+            timeline: video.timeline,
+            faq: video.faq,
+          },
+          baseUrl,
+        );
 
   const safeTitle = escapeHtml(video.seoTitle || video.title);
   const safeOriginalTitle = escapeHtml(video.title);

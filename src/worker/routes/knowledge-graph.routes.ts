@@ -34,11 +34,6 @@ import { D1VideoRepository } from '../../modules/knowledge/infrastructure/d1-vid
 import { GeminiAtomExtractor } from '../../modules/knowledge/infrastructure/geminiAtomExtractor';
 import { KnowledgeRepository } from '../../modules/knowledge/infrastructure/knowledgeRepository';
 import { KVVideoCache } from '../../modules/knowledge/infrastructure/kv-video.cache';
-import {
-  isValidSvgTemplateId,
-  listSvgTemplates,
-  renderSvgTemplate,
-} from '../../modules/svg-renderer/templates';
 import { serveKgWithKvL2 } from './kg-cache.helper';
 
 function resolveSiteUrl(envSiteUrl: string | undefined, requestUrl: string): string {
@@ -115,23 +110,52 @@ export function registerKnowledgeGraphRoutes(
   });
 
   app.get('/api/v1/atoms', async (c) => {
-    const edgeHit = await matchEdgeCache(c.req.raw);
-    if (edgeHit) return edgeHit;
-
     const videoId = c.req.query('videoId')?.trim() || undefined;
     const intentCluster = (c.req.query('intent')?.trim() || undefined) as IntentCluster | undefined;
     const rawStatus = c.req.query('status')?.trim();
-    const status: AtomStatus | 'all' | undefined =
-      rawStatus === 'draft' || rawStatus === 'approved' || rawStatus === 'archived'
-        ? rawStatus
-        : undefined;
+    const wantsNonApproved =
+      c.req.query('includeDraft') === '1' ||
+      rawStatus === 'draft' ||
+      rawStatus === 'archived' ||
+      rawStatus === 'all';
+
+    let effectiveStatus: AtomStatus | 'all' = 'approved';
+    let isAdminView = false;
+    if (wantsNonApproved) {
+      try {
+        await resolveAuthenticatedAdmin(c.req.raw, c.env, {
+          customTokenVerifier: options?.customTokenVerifier,
+        });
+        isAdminView = true;
+        effectiveStatus =
+          rawStatus === 'draft' || rawStatus === 'approved' || rawStatus === 'archived' || rawStatus === 'all'
+            ? rawStatus
+            : 'all';
+      } catch {
+        effectiveStatus = 'approved';
+      }
+    }
+
+    if (!isAdminView) {
+      const edgeHit = await matchEdgeCache(c.req.raw);
+      if (edgeHit) return edgeHit;
+    }
+
     const limit = Number.parseInt(c.req.query('limit') ?? '50', 10) || 50;
     const repo = new KnowledgeRepository(c.env.DB);
-    const items = await repo.listAtoms({ videoId, intentCluster, status, limit });
+    const items = await repo.listAtoms({ videoId, intentCluster, status: effectiveStatus, limit });
+    const body = JSON.stringify({ ok: true, data: items, meta: { total: items.length, status: effectiveStatus } });
+
+    if (isAdminView) {
+      return new Response(body, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
 
     return createEdgeCachedResponse({
       request: c.req.raw,
-      body: JSON.stringify({ ok: true, data: items, meta: { total: items.length } }),
+      body,
       contentType: 'application/json; charset=utf-8',
       cacheOptions: { browserTtlSeconds: 60, edgeTtlSeconds: 300, staleWhileRevalidateSeconds: 900 },
       ctx: getSafeCtx(c),
@@ -139,16 +163,28 @@ export function registerKnowledgeGraphRoutes(
   });
 
   app.get('/api/v1/briefs', async (c) => {
-    const edgeHit = await matchEdgeCache(c.req.raw);
-    if (edgeHit) return edgeHit;
+    const includeDrafts = await canIncludeDrafts(c);
+    if (!includeDrafts) {
+      const edgeHit = await matchEdgeCache(c.req.raw);
+      if (edgeHit) return edgeHit;
+    }
 
     const limit = Number.parseInt(c.req.query('limit') ?? '30', 10) || 30;
     const repo = new KnowledgeRepository(c.env.DB);
-    const items = await repo.listSatelliteBriefs(limit);
+    const allBriefs = await repo.listSatelliteBriefs(limit);
+    const items = includeDrafts ? allBriefs : allBriefs.filter((b) => b.status !== 'draft');
+    const body = JSON.stringify({ ok: true, data: items, meta: { total: items.length } });
+
+    if (includeDrafts) {
+      return new Response(body, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
 
     return createEdgeCachedResponse({
       request: c.req.raw,
-      body: JSON.stringify({ ok: true, data: items, meta: { total: items.length } }),
+      body,
       contentType: 'application/json; charset=utf-8',
       cacheOptions: { browserTtlSeconds: 60, edgeTtlSeconds: 300, staleWhileRevalidateSeconds: 900 },
       ctx: getSafeCtx(c),
@@ -214,54 +250,6 @@ export function registerKnowledgeGraphRoutes(
       contentType: 'text/plain; charset=utf-8',
       cacheOptions: { browserTtlSeconds: 180, edgeTtlSeconds: 900, staleWhileRevalidateSeconds: 1800 },
       computeBody,
-    });
-  });
-
-  app.get('/api/v1/svg/templates', (c) => {
-    c.header('Cache-Control', 'public, max-age=3600, s-maxage=86400');
-    return c.json({ ok: true, data: listSvgTemplates() });
-  });
-
-  app.get('/api/v1/svg/:templateId', async (c) => {
-    const edgeHit = await matchEdgeCache(c.req.raw);
-    if (edgeHit) return edgeHit;
-
-    const templateId = (c.req.param('templateId') ?? '').trim();
-    if (!isValidSvgTemplateId(templateId)) {
-      throw new ValidationError(
-        'Template SVG không hợp lệ. Hỗ trợ: yin_yang_balance, habit_loop, remedy_protocol, comparison_matrix.',
-      );
-    }
-
-    const title = c.req.query('title')?.trim();
-    const subtitle = c.req.query('subtitle')?.trim();
-    const leftLabel = c.req.query('left')?.trim();
-    const rightLabel = c.req.query('right')?.trim();
-    const footerNote = c.req.query('footer')?.trim();
-    const items = c.req.queries('item')?.map((v) => v.trim()).filter(Boolean);
-
-    const svg = renderSvgTemplate(templateId as SvgTemplateId, {
-      title,
-      subtitle,
-      leftLabel,
-      rightLabel,
-      footerNote,
-      items: items && items.length > 0 ? items : undefined,
-    });
-
-    return createEdgeCachedResponse({
-      request: c.req.raw,
-      body: svg,
-      contentType: 'image/svg+xml; charset=utf-8',
-      cacheOptions: {
-        browserTtlSeconds: 3600,
-        edgeTtlSeconds: 86400,
-        staleWhileRevalidateSeconds: 86400,
-      },
-      extraHeaders: {
-        'X-Content-Type-Options': 'nosniff',
-      },
-      ctx: getSafeCtx(c),
     });
   });
 
@@ -454,6 +442,7 @@ export function registerKnowledgeGraphRoutes(
     const body = (await c.req.json().catch(() => null)) as {
       format?: KnowledgeExportFormat;
       targetSlug?: string;
+      includeDrafts?: boolean;
     } | null;
 
     const format = body?.format ?? 'satellite_md';
@@ -464,13 +453,15 @@ export function registerKnowledgeGraphRoutes(
       );
     }
 
+    const includeDrafts = body?.includeDrafts === true;
     const repo = new KnowledgeRepository(c.env.DB);
-    const [entities, atoms, links, briefs] = await Promise.all([
+    const [entities, atoms, links, allBriefs] = await Promise.all([
       repo.listEntities({ limit: 200 }),
-      repo.listAtoms({ limit: 200 }),
+      repo.listAtoms({ status: includeDrafts ? 'all' : 'approved', limit: 200 }),
       repo.listLinks(500),
       repo.listSatelliteBriefs(50),
     ]);
+    const briefs = includeDrafts ? allBriefs : allBriefs.filter((b) => b.status !== 'draft');
 
     const artifact = strategy.export({
       siteUrl: resolveSiteUrl(c.env.PUBLIC_SITE_URL, c.req.url),

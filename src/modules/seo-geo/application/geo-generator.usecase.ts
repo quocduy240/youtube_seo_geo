@@ -6,6 +6,7 @@ import type {
 import type { RawYouTubeVideo } from '../../ingest/domain/ingest.types';
 import {
   buildVideoJsonLd,
+  buildVideoPageUrl,
   clampMetaDescription,
   clampSeoTitle,
   toVietnameseSeoSlug,
@@ -48,7 +49,7 @@ export function generateLlmsTxt(
   }
 
   for (const video of videos) {
-    const entryUrl = `${baseUrl}/api/videos/${video.slug}`;
+    const entryUrl = buildVideoPageUrl(baseUrl, video.slug);
     lines.push(`### ${video.seoTitle}`);
     lines.push(`- URL: ${entryUrl}`);
     lines.push(`- YouTube: ${video.youtubeUrl}`);
@@ -93,7 +94,7 @@ export function generateLlmsTxt(
 export function generateSitemapXml(videos: VideoRecord[], siteUrl: string): string {
   const baseUrl = siteUrl.replace(/\/+$/, '');
   const urlNodes = videos.map((video) => {
-    const loc = escapeXml(`${baseUrl}/videos/${video.slug}`);
+    const loc = escapeXml(buildVideoPageUrl(baseUrl, video.slug));
     const lastmod = escapeXml((video.updatedAt || video.createdAt).slice(0, 10));
     const title = escapeXml(video.seoTitle || video.title);
     const description = escapeXml(

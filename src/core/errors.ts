@@ -115,6 +115,27 @@ export class ExternalServiceError extends AppError {
 }
 
 /**
+ * Raised when AI structured extraction returns empty, malformed, or invalid output.
+ */
+export class ExtractionFailedError extends AppError {
+  constructor(message = 'AI extraction returned invalid or empty structured output', details?: unknown) {
+    super(message, 'EXTRACTION_FAILED', 502, details);
+  }
+}
+
+/**
+ * Raised when a health claim violates hard YMYL safety rules and cannot be approved or published.
+ */
+export class BlockedYmylClaimError extends DomainError {
+  constructor(
+    message = 'Nội dung chứa khẳng định y khoa cấm (YMYL blocked) và không được phép duyệt xuất bản.',
+    details?: unknown,
+  ) {
+    super(message, 'BLOCKED_YMYL_CLAIM', details);
+  }
+}
+
+/**
  * Converts unknown thrown values into a safe AppError instance.
  */
 export function normalizeError(error: unknown): AppError {

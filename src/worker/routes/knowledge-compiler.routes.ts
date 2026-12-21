@@ -7,9 +7,11 @@ import {
   resolveR2Binding,
 } from '../../core/config';
 import { purgeEdgeCachePaths } from '../../core/edge-cache';
-import { NotFoundError, ValidationError } from '../../core/errors';
+import { BlockedYmylClaimError, NotFoundError, ValidationError } from '../../core/errors';
 import type { AtomStatus, SvgTemplateId } from '../../core/geoTypes';
 import type { WorkerBindings, WorkerExecutionContext } from '../../core/types';
+import { classifyYmylRisk } from '../../domain/services/RiskClassifier';
+import { D1TranscriptLedgerRepository } from '../../infrastructure/transcript/D1TranscriptLedgerRepository';
 import { D1VideoRepository } from '../../modules/knowledge/infrastructure/d1-video.repo';
 import { KnowledgeCompilerRepository } from '../../modules/knowledge/infrastructure/knowledgeCompilerRepository';
 import { KVVideoCache } from '../../modules/knowledge/infrastructure/kv-video.cache';
@@ -149,13 +151,26 @@ export function registerKnowledgeCompilerRoutes(
     const compilerRepo = new KnowledgeCompilerRepository(c.env.DB);
     await compilerRepo.updateVideoTranscript(videoId, r2Key, 'manual');
 
+    const ledgerRepo = new D1TranscriptLedgerRepository(c.env.DB);
+    const ledgerSaved = await ledgerRepo.saveTranscriptVersion({
+      videoId,
+      source: 'manual',
+      rawContent,
+      filenameHint: filename,
+    });
+
     const kv = resolveKvBinding(c.env);
     if (kv) {
       await new KVVideoCache(kv).invalidateVideoSlug(existing.slug).catch(() => undefined);
     }
     purgeEdgeCachePaths(
       resolveSiteUrl(c.env.PUBLIC_SITE_URL, c.req.url),
-      ['/api/v1/knowledge/coverage', '/api/videos', `/api/videos/${existing.slug}`],
+      [
+        '/api/v1/knowledge/coverage',
+        '/api/videos',
+        `/api/videos/${existing.slug}`,
+        `/api/v1/videos/${videoId}/segments`,
+      ],
       getSafeCtx(c),
     );
 
@@ -168,6 +183,10 @@ export function registerKnowledgeCompilerRoutes(
           transcriptSource: 'manual',
           needsEnrich: true,
           characterCount: normalizedText.length,
+          transcriptVersionId: ledgerSaved.version.id,
+          transcriptFormat: ledgerSaved.format,
+          segmentCount: ledgerSaved.segmentCount,
+          reusedExistingVersion: ledgerSaved.reusedExisting,
         },
       },
       201,
@@ -185,6 +204,23 @@ export function registerKnowledgeCompilerRoutes(
 
     const admin = c.get('admin');
     const compilerRepo = new KnowledgeCompilerRepository(c.env.DB);
+    if (nextStatus === 'approved') {
+      const candidate = await compilerRepo.findAtomById(atomId);
+      if (candidate) {
+        const risk = classifyYmylRisk([
+          candidate.title,
+          candidate.blufAnswer,
+          candidate.evidenceQuote,
+          ...candidate.actionableSteps,
+        ]);
+        if (risk.level === 'blocked') {
+          throw new BlockedYmylClaimError(
+            'Không thể duyệt xuất bản Knowledge Atom chứa khẳng định y khoa cấm (YMYL blocked).',
+            { reasons: risk.reasons },
+          );
+        }
+      }
+    }
     const updated = await compilerRepo.updateAtomStatus(
       atomId,
       nextStatus,

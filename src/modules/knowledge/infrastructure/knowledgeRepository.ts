@@ -152,7 +152,7 @@ export class KnowledgeRepository {
 
     await this.db
       .prepare(
-        'INSERT INTO knowledge_atoms (id, video_id, slug, title, intent_cluster, awareness_stage, bluf_answer, actionable_steps_json, evidence_quote, start_sec, end_sec, speaker, ymyl_disclaimer_required, svg_template, svg_data_json, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(slug) DO UPDATE SET title = excluded.title, intent_cluster = excluded.intent_cluster, awareness_stage = excluded.awareness_stage, bluf_answer = excluded.bluf_answer, actionable_steps_json = excluded.actionable_steps_json, evidence_quote = excluded.evidence_quote, start_sec = excluded.start_sec, end_sec = excluded.end_sec, speaker = excluded.speaker, ymyl_disclaimer_required = excluded.ymyl_disclaimer_required, svg_template = excluded.svg_template, svg_data_json = excluded.svg_data_json, updated_at = excluded.updated_at',
+        "INSERT INTO knowledge_atoms (id, video_id, slug, title, intent_cluster, awareness_stage, bluf_answer, actionable_steps_json, evidence_quote, start_sec, end_sec, speaker, ymyl_disclaimer_required, svg_template, svg_data_json, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(slug) DO UPDATE SET title = excluded.title, intent_cluster = excluded.intent_cluster, awareness_stage = excluded.awareness_stage, bluf_answer = excluded.bluf_answer, actionable_steps_json = excluded.actionable_steps_json, evidence_quote = excluded.evidence_quote, start_sec = excluded.start_sec, end_sec = excluded.end_sec, speaker = excluded.speaker, ymyl_disclaimer_required = excluded.ymyl_disclaimer_required, svg_template = excluded.svg_template, svg_data_json = excluded.svg_data_json, status = CASE WHEN knowledge_atoms.title != excluded.title OR knowledge_atoms.bluf_answer != excluded.bluf_answer OR knowledge_atoms.actionable_steps_json != excluded.actionable_steps_json OR knowledge_atoms.evidence_quote != excluded.evidence_quote THEN 'draft' ELSE knowledge_atoms.status END, reviewed_at = CASE WHEN knowledge_atoms.title != excluded.title OR knowledge_atoms.bluf_answer != excluded.bluf_answer OR knowledge_atoms.actionable_steps_json != excluded.actionable_steps_json OR knowledge_atoms.evidence_quote != excluded.evidence_quote THEN NULL ELSE knowledge_atoms.reviewed_at END, reviewer_email = CASE WHEN knowledge_atoms.title != excluded.title OR knowledge_atoms.bluf_answer != excluded.bluf_answer OR knowledge_atoms.actionable_steps_json != excluded.actionable_steps_json OR knowledge_atoms.evidence_quote != excluded.evidence_quote THEN NULL ELSE knowledge_atoms.reviewer_email END, updated_at = excluded.updated_at",
       )
       .bind(
         id,
@@ -176,28 +176,39 @@ export class KnowledgeRepository {
       )
       .run();
 
-    return {
-      id,
-      videoId: input.videoId,
-      slug,
-      title: cleanTitle,
-      intentCluster: input.intentCluster,
-      awarenessStage: input.awarenessStage,
-      blufAnswer,
-      actionableSteps,
-      evidenceQuote,
-      startSec,
-      endSec,
-      speaker,
-      ymylDisclaimerRequired: ymylFlag === 1,
-      svgTemplate: input.svgTemplate ?? null,
-      svgData: input.svgData ?? null,
-      status,
-      reviewedAt: null,
-      reviewerEmail: null,
-      createdAt: now,
-      updatedAt: now,
-    };
+    const stored = await this.findAtomBySlug(slug);
+    return (
+      stored ?? {
+        id,
+        videoId: input.videoId,
+        slug,
+        title: cleanTitle,
+        intentCluster: input.intentCluster,
+        awarenessStage: input.awarenessStage,
+        blufAnswer,
+        actionableSteps,
+        evidenceQuote,
+        startSec,
+        endSec,
+        speaker,
+        ymylDisclaimerRequired: ymylFlag === 1,
+        svgTemplate: input.svgTemplate ?? null,
+        svgData: input.svgData ?? null,
+        status,
+        reviewedAt: null,
+        reviewerEmail: null,
+        createdAt: now,
+        updatedAt: now,
+      }
+    );
+  }
+
+  async findAtomBySlug(slug: string): Promise<KnowledgeAtom | null> {
+    const row = await this.db
+      .prepare(`SELECT ${ATOM_SELECT_COLUMNS} FROM knowledge_atoms WHERE slug = ? LIMIT 1`)
+      .bind(slug)
+      .first<KnowledgeAtomRow>();
+    return row ? mapAtomRow(row) : null;
   }
 
   async listAtoms(options?: {

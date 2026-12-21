@@ -25,9 +25,11 @@ import { KnowledgeRepository } from '../modules/knowledge/infrastructure/knowled
 import { KVVideoCache } from '../modules/knowledge/infrastructure/kv-video.cache';
 import { registerAdminRoutes } from './routes/admin.routes';
 import { registerCloudSyncRoutes, warmCloudflareKvCache } from './routes/cloud-sync.routes';
+import { registerEvidenceLedgerRoutes } from './routes/evidence-ledger.routes';
 import { registerKnowledgeCompilerRoutes } from './routes/knowledge-compiler.routes';
 import { registerKnowledgeGraphRoutes } from './routes/knowledge-graph.routes';
 import { registerPublicRoutes } from './routes/public.routes';
+import { registerSvgRoutes } from './routes/svg.routes';
 
 export interface CreateWorkerAppOptions {
   customTokenVerifier?: (token: string) => Promise<boolean>;
@@ -121,6 +123,8 @@ export function createWorkerApp(
   });
 
   registerPublicRoutes(app, { isAuthInitialized: options?.isAuthInitialized });
+  registerSvgRoutes(app);
+  registerEvidenceLedgerRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
   registerKnowledgeGraphRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
   registerKnowledgeCompilerRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
   registerCloudSyncRoutes(app, { customTokenVerifier: options?.customTokenVerifier });
